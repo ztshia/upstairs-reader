@@ -480,6 +480,76 @@ const $ = (s) => document.querySelector(s);
 const $$ = (s) => document.querySelectorAll(s);
 function el(tag, cls, inner) { const e = document.createElement(tag); if (cls) e.className = cls; if (inner) e.innerHTML = inner; return e; }
 function esc(s) { return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); }
+
+// ── 高亮工具（全局作用域）─────────────────────────────────────
+// 注意：这些函数必须放在顶层。保存笔记的处理器是顶层 addEventListener 回调，
+// 之前它们定义在 showDetail 内部，回调里调不到，一点「保存」就抛
+// ReferenceError，整个回调中断，请求根本没发出去。
+//
+// 策略：把 Range 覆盖到的每一个文本节点都各自包进 <mark>，不移动任何块级节点，
+// 所以跨段落、跨 <b>/<a> 的选区每一段都会有下划线，正文结构也不会被打乱。
+
+// 按文档顺序展开所有字符，得到 [{node, abs}]
+function _flatChars(container) {
+  const segs = [];
+  const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, null);
+  let node;
+  while ((node = walker.nextNode())) {
+    if (node.textContent.length) segs.push(node);
+  }
+  const flat = [];
+  for (const n of segs) {
+    for (let i = 0; i < n.textContent.length; i++) flat.push({ node: n, abs: i });
+  }
+  return { segs, flat };
+}
+
+// 归一化字符 → flat 下标的映射，用于忽略空白差异地定位文本
+function _buildMap(flat, squashAll) {
+  let s = "";
+  const map = [];
+  let prevSpace = false;
+  for (let i = 0; i < flat.length; i++) {
+    const ch = flat[i].node.textContent[flat[i].abs];
+    if (/\s/.test(ch)) {
+      if (squashAll) continue;
+      if (!prevSpace) { s += " "; map.push(i); prevSpace = true; }
+    } else {
+      s += ch; map.push(i); prevSpace = false;
+    }
+  }
+  return { s, map };
+}
+
+// 记录选中文字在正文中是第几次出现（0 基，区分重复句子）
+function countOccurrence(container, text, beforeNode, beforeOffset) {
+  try {
+    const needle = (text || "").replace(/\s+/g, " ").trim();
+    if (!container || !needle) return 0;
+    const { flat } = _flatChars(container);
+    if (!flat.length) return 0;
+    const { s: hay, map } = _buildMap(flat, false);
+    let flatIdx = -1;
+    for (let i = 0; i < flat.length; i++) {
+      if (flat[i].node === beforeNode && flat[i].abs === beforeOffset) { flatIdx = i; break; }
+    }
+    let limit = hay.length;
+    if (flatIdx >= 0) {
+      const normIdx = map.indexOf(flatIdx);
+      if (normIdx >= 0) limit = normIdx;
+    }
+    let count = 0, from = 0;
+    while (true) {
+      const p = hay.indexOf(needle, from);
+      if (p < 0 || p >= limit) break;
+      count++;
+      from = p + 1;
+    }
+    return count;
+  } catch (e) {
+    return 0;
+  }
+}
 function timeAgo(d, lang) {
   if (!d) return "";
   const t = new Date(d);
@@ -1800,23 +1870,7 @@ function showDetail(idx) {
   $("#floating-toolbar").style.display = "flex";
   initAudioPlayers();
 
-    // ── 高亮工具 ─────────────────────────────────────────────────
-  // 策略：把 Range 覆盖到的每一个文本节点都各自包进 <mark>，不移动任何块级节点，
-  // 所以跨段落、跨 <b>/<a> 的选区每一段都会有下划线，正文结构也不会被打乱。
-  function _flatChars(container) {
-    const segs = [];
-    const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, null);
-    let node;
-    while ((node = walker.nextNode())) {
-      if (node.textContent.length) segs.push(node);
-    }
-    const flat = [];
-    for (const n of segs) {
-      for (let i = 0; i < n.textContent.length; i++) flat.push({ node: n, abs: i });
-    }
-    return { segs, flat };
-  }
-
+  // ── 高亮工具（_flatChars / _buildMap / countOccurrence 已在顶层定义）──
   function _clampOff(node, off) {
     const len = node.textContent.length;
     return Math.max(0, Math.min(off, len));
@@ -1882,23 +1936,6 @@ function showDetail(idx) {
     }
   }
 
-  // 归一化字符 → flat 下标的映射，用于忽略空白差异地定位文本
-  function _buildMap(flat, squashAll) {
-    let s = "";
-    const map = [];
-    let prevSpace = false;
-    for (let i = 0; i < flat.length; i++) {
-      const ch = flat[i].node.textContent[flat[i].abs];
-      if (/\s/.test(ch)) {
-        if (squashAll) continue;
-        if (!prevSpace) { s += " "; map.push(i); prevSpace = true; }
-      } else {
-        s += ch; map.push(i); prevSpace = false;
-      }
-    }
-    return { s, map };
-  }
-
   // 兜底：按文字内容搜索（路径失效或正文被重新抓取时用），支持指定第几次出现
   function highlightByText(container, noteText, num, noteContent, occ) {
     if (!noteText) return false;
@@ -1928,31 +1965,6 @@ function showDetail(idx) {
       if (_wrapRange(sNode, sOff, eNode, eOff, num, noteContent, container)) return true;
     }
     return false;
-  }
-
-  // 记录选中文字在正文中是第几次出现（区分重复句子）
-  function countOccurrence(container, text, beforeNode, beforeOffset) {
-    const needle = (text || "").replace(/\s+/g, " ").trim();
-    if (!needle) return 0;
-    const { flat } = _flatChars(container);
-    const { s: hay, map } = _buildMap(flat, false);
-    let flatIdx = -1;
-    for (let i = 0; i < flat.length; i++) {
-      if (flat[i].node === beforeNode && flat[i].abs === beforeOffset) { flatIdx = i; break; }
-    }
-    let limit = hay.length;
-    if (flatIdx >= 0) {
-      const normIdx = map.indexOf(flatIdx);
-      if (normIdx >= 0) limit = normIdx;
-    }
-    let count = 0, from = 0;
-    while (true) {
-      const p = hay.indexOf(needle, from);
-      if (p < 0 || p >= limit) break;
-      count++;
-      from = p + 1;
-    }
-    return count;
   }
 
   // ── 渲染批注 ─────────────────────────────────────────────────
