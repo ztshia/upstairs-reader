@@ -1517,7 +1517,17 @@ $("#note-context-menu").addEventListener("click", async e => {
   $("#note-context-menu").style.display = "none";
 });
 document.addEventListener("click", e => { if (!e.target.closest("#note-context-menu")) $("#note-context-menu").style.display = "none"; });
-document.addEventListener("keydown", e => { if (e.key === "Escape") { $("#note-context-menu").style.display = "none"; closeModal("modal-note-overlay"); } });
+// Escape：先收右键菜单，再关最上层弹窗；关过弹窗就到此为止，
+// 否则后面「详情页 Esc 退出」那个处理器会紧接着把正文也关掉。
+document.addEventListener("keydown", e => {
+  if (e.key !== "Escape") return;
+  $("#note-context-menu").style.display = "none";
+  const opened = document.querySelectorAll(".modal-overlay.visible");
+  if (opened.length) {
+    closeModal(opened[opened.length - 1].id);
+    if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+  }
+});
 
 /* 移动端:点击侧边栏外部(遮罩区域)关闭 */
 document.addEventListener("click", e => {
@@ -2362,8 +2372,15 @@ async function createGroup(name) { const r = await authFetch("/groups", { method
 
 /* ── 弹窗 ── */
 function openModal(id) { document.getElementById(id).classList.add("visible"); }
-function closeModal(id) { document.getElementById(id).classList.remove("visible"); }
-$$(".modal-overlay").forEach(o => o.addEventListener("click", e => { if (e.target === o) o.classList.remove("visible"); }));
+function closeModal(id) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  // 焦点还留在弹窗内的输入框上时先收回，否则弹窗隐藏后 activeElement 仍是那个
+  // textarea，全局快捷键会被 isTypingTarget 一直拦住，左右键再也翻不了篇。
+  if (el.contains(document.activeElement)) document.activeElement.blur();
+  el.classList.remove("visible");
+}
+$$(".modal-overlay").forEach(o => o.addEventListener("click", e => { if (e.target === o) closeModal(o.id); }));
 
 // "+" 按钮:打开合并弹窗,默认「添加订阅」tab
 $("#plus-btn").addEventListener("click", () => { $("#modal-url").value = ""; $("#modal-group").value = ""; $("#modal-error").style.display = "none"; switchModalTab("subscribe"); openModal("modal-combined-overlay"); setTimeout(() => $("#modal-url").focus(), 100); });
@@ -2560,8 +2577,21 @@ $("#mark-read-btn").addEventListener("click", markAllRead);
 })();
 
 /* ── 键盘 ── */
+// 焦点在可输入元素里（批注框的 textarea、各种 input/select）时不响应全局快捷键，
+// 否则在批注框里按左右键会翻篇、按 Esc 会把详情关掉、正在写的批注直接丢。
+function isTypingTarget(el) {
+  if (!el || el.nodeType !== 1) return false;
+  const tag = el.tagName;
+  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || el.isContentEditable === true;
+}
 document.addEventListener("keydown", e => {
+  // 只要有模态弹窗（批注框、添加订阅、分组、设置…）打开，全局快捷键一律让路，
+  // 把左右键留给弹窗内部的输入光标移动。
+  if (document.querySelector(".modal-overlay.visible")) return;
+  if (isTypingTarget(e.target)) return;
   if ($("#item-detail").style.display === "flex") {
+    // 输入法组合中（中文拼音还没上屏）不响应，避免选词时误翻页
+    if (e.isComposing || e.keyCode === 229) return;
     if (e.key === "ArrowLeft" && state.currentItemIndex > 0) showDetail(state.currentItemIndex - 1);
     else if (e.key === "ArrowRight" && state.currentItemIndex < state.items.length - 1) showDetail(state.currentItemIndex + 1);
     else if (e.key === "Escape") hideDetail();
