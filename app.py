@@ -12,10 +12,13 @@ from werkzeug.utils import secure_filename
 from flask import Flask, request, jsonify, g, render_template
 from threading import Thread, Lock
 import os
+import re
 import sys
 import inspect
 import html
 import hashlib
+import logging
+import threading
 import time
 import zhconv
 
@@ -1463,127 +1466,226 @@ def test_tts_connection():
         return jsonify({"ok": False, "error": str(e)}), 400
 
 
-@app.route("/api/ai/summarize/<int:item_id>", methods=["POST"])
-def summarize_article(item_id):
-    """生成文章摘要"""
-    user_id = _current_user_id()
-    if not user_id:
-        return jsonify({"error": "未登录"}), 401
+# ── AI 摘要：输出清洗 / 质量守门 / 带重试的模型调用 ─────────────────────
+SUMMARY_MIN_CHARS = 60        # 有效摘要的最小字数，低于此值视为生成失败
+SUMMARY_MAX_ATTEMPTS = 2      # 首次 + 一次自动兜底重试
 
-    db = get_db()
-    
-    # 检查AI功能是否开启
-    ai_enabled_row = db.execute("SELECT value FROM site_settings WHERE key='ai_enabled'").fetchone()
-    if not ai_enabled_row or ai_enabled_row[0] != '1':
-        return jsonify({"error": "AI功能未开启"}), 403
-    
-    # 获取文章内容
-    item = db.execute("SELECT id, title, content, summary FROM items WHERE id=?", (item_id,)).fetchone()
-    if not item:
-        return jsonify({"error": "文章不存在"}), 404
-    
-    # 检查是否有缓存的摘要
-    cached = db.execute("SELECT summary FROM article_summaries WHERE item_id=?", (item_id,)).fetchone()
-    if cached:
-        return jsonify({"ok": True, "summary": cached[0], "cached": True})
-    
-    # 获取AI设置
-    api_url_row = db.execute("SELECT value FROM site_settings WHERE key='ai_api_url'").fetchone()
-    api_key_row = db.execute("SELECT value FROM site_settings WHERE key='ai_api_key'").fetchone()
-    model_row = db.execute("SELECT value FROM site_settings WHERE key='ai_model'").fetchone()
-    min_length_row = db.execute("SELECT value FROM site_settings WHERE key='ai_min_length'").fetchone()
-    
-    api_url = api_url_row[0] if api_url_row else ''
-    api_key = api_key_row[0] if api_key_row else ''
-    model = model_row[0] if model_row else ''
-    min_length = int(min_length_row[0]) if min_length_row and min_length_row[0].isdigit() else 500
-    
-    if not api_url or not api_key or not model:
-        return jsonify({"error": "AI设置不完整"}), 400
-    
-    # 提取纯文本内容
-    content = item['content'] or item['summary'] or ''
-    # 简单的HTML标签去除
-    import re
-    text_content = re.sub(r'<[^>]+>', '', content)
-    text_content = re.sub(r'\s+', ' ', text_content).strip()
-    
-    # 检查字数
-    if len(text_content) < min_length:
-        return jsonify({"error": f"文章字数不足{min_length}字，无需总结"}), 400
-    
-    # 构建总结提示词
-    prompt = f"""请对以下文章进行总结，要求：
+# 模型拒答 / 兜底话术特征（这类结果不能当摘要缓存）
+_SUMMARY_REFUSAL_MARKERS = (
+    "无法给到相关内容", "无法提供相关内容", "我无法提供", "抱歉，我无法", "作为一个AI",
+)
+
+# 同一篇文章正在生成时，避免重复请求叠加
+_summary_inflight = set()
+_summary_inflight_lock = threading.Lock()
+
+
+def _summary_prompt(title, text_content):
+    return f"""请对以下文章进行总结，要求：
 1. 用简体中文
 2. 总结约400字左右的一段话，不要换行，不要带markdown
 3. 提取核心观点和关键信息
-4. 保持客观中立
+4. 保持客观中立，涉及争议表述只陈述事实、不做价值判断
 5. 引号要使用中文直角引号「」
 
-文章标题：{item['title'] or '无标题'}
+文章标题：{title or '无标题'}
 
 文章内容：
 {text_content[:8000]}
 
 请生成总结："""
-    
-    # 调用AI API
-    try:
-        response = requests.post(
-            api_url,
-            headers={
-                "Content-Type": "application/json",
-                "Authorization": f"Bearer {api_key}"
-            },
-            json={
-                "model": model,
-                "messages": [
-                    {"role": "user", "content": prompt}
-                ],
-                "max_tokens": 800,
-                "temperature": 0.7
-            },
-            timeout=60
+
+
+def _normalize_summary(raw):
+    """清洗模型输出：去 markdown 围栏、标题符号、多余换行与空白"""
+    if not raw:
+        return ""
+    text = str(raw).strip()
+    text = re.sub(r"^```[a-zA-Z]*\s*", "", text)
+    text = re.sub(r"\s*```$", "", text)
+    text = re.sub(r"^#{1,6}\s*", "", text)
+    text = text.replace("\r", "")
+    text = re.sub(r"\n+", " ", text)
+    text = re.sub(r"[ \t]{2,}", " ", text)
+    return text.strip()
+
+
+def _summary_issue(text):
+    """检查摘要质量，返回问题代码；返回 None 表示合格"""
+    if not text or not text.strip():
+        return "empty"
+    body = re.sub(r"\s+", "", text)
+    if len(body) < SUMMARY_MIN_CHARS:
+        return "too_short"
+    if any(m in body for m in _SUMMARY_REFUSAL_MARKERS):
+        return "refusal"
+    return None
+
+
+def _call_summary_model(api_url, api_key, model, title, text_content):
+    """调用模型生成摘要。空响应 / 截断 / 过短 / 拒答时自动降温度重试一次。
+    返回 (summary, error_message)。"""
+    prompt = _summary_prompt(title, text_content)
+    last_err = "生成失败，请重试"
+    for attempt in range(SUMMARY_MAX_ATTEMPTS):
+        # 首次 0.6；重试降到 0.2，收敛输出、降低跑偏概率
+        temperature = 0.6 if attempt == 0 else 0.2
+        try:
+            resp = requests.post(
+                api_url,
+                headers={
+                    "Content-Type": "application/json",
+                    "Authorization": f"Bearer {api_key}",
+                },
+                json={
+                    "model": model,
+                    "messages": [{"role": "user", "content": prompt}],
+                    "max_tokens": 1200,
+                    "temperature": temperature,
+                },
+                timeout=90,
+            )
+        except requests.exceptions.Timeout:
+            last_err = "API调用超时"
+            continue
+        except requests.exceptions.ConnectionError:
+            last_err = "无法连接到API"
+            continue
+        except Exception as e:
+            last_err = str(e)
+            continue
+
+        if resp.status_code != 200:
+            last_err = f"API调用失败: {resp.status_code}"
+            continue
+
+        try:
+            result = resp.json()
+        except Exception:
+            last_err = "无法解析API响应"
+            continue
+
+        raw, finish_reason = None, None
+        if isinstance(result, dict) and result.get("choices"):
+            choice = result["choices"][0] or {}
+            raw = (choice.get("message") or {}).get("content")
+            finish_reason = choice.get("finish_reason")
+        elif isinstance(result, dict):
+            raw = result.get("response")
+
+        text = _normalize_summary(raw)
+        issue = _summary_issue(text)
+        if issue == "empty":
+            last_err = "模型返回内容为空"
+            continue
+        if issue == "too_short" or finish_reason == "length":
+            last_err = "模型返回内容不完整"
+            continue
+        if issue == "refusal":
+            last_err = "模型未能生成该文章摘要"
+            continue
+        return text, None
+    return None, last_err
+
+
+@app.route("/api/ai/summarize/<int:item_id>", methods=["POST"])
+def summarize_article(item_id):
+    """生成文章摘要。
+
+    - 默认命中缓存直接返回；缓存内容质量不合格时忽略并重新生成（自愈历史脏数据）
+    - force=1 或 body {"force": true} 时强制重新生成
+    """
+    user_id = _current_user_id()
+    if not user_id:
+        return jsonify({"error": "未登录"}), 401
+
+    payload = request.get_json(silent=True) or {}
+    force = bool(payload.get("force")) or request.args.get("force") in ("1", "true", "yes")
+
+    db = get_db()
+
+    # 检查AI功能是否开启
+    ai_enabled_row = db.execute("SELECT value FROM site_settings WHERE key='ai_enabled'").fetchone()
+    if not ai_enabled_row or ai_enabled_row[0] != '1':
+        return jsonify({"error": "AI功能未开启"}), 403
+
+    # 获取文章内容
+    item = db.execute("SELECT id, title, content, summary FROM items WHERE id=?", (item_id,)).fetchone()
+    if not item:
+        return jsonify({"error": "文章不存在"}), 404
+
+    # 缓存：仅在未强制刷新且缓存质量合格时直接返回
+    cached = db.execute("SELECT summary FROM article_summaries WHERE item_id=?", (item_id,)).fetchone()
+    if cached and not force:
+        if _summary_issue(cached[0]) is None:
+            return jsonify({"ok": True, "summary": cached[0], "cached": True})
+        logging.getLogger().warning(
+            f"[AI] 忽略不合格的历史摘要缓存 item={item_id} len={len(cached[0] or '')}"
         )
-        
-        if response.status_code != 200:
-            return jsonify({"error": f"API调用失败: {response.status_code}"}), 500
-        
-        result = response.json()
-        # 兼容OpenAI格式的响应
-        if 'choices' in result and len(result['choices']) > 0:
-            summary = result['choices'][0]['message']['content']
-        elif 'response' in result:
-            summary = result['response']
-        else:
-            return jsonify({"error": "无法解析API响应"}), 500
-        
-        # 缓存摘要
+
+    # 获取AI设置
+    api_url_row = db.execute("SELECT value FROM site_settings WHERE key='ai_api_url'").fetchone()
+    api_key_row = db.execute("SELECT value FROM site_settings WHERE key='ai_api_key'").fetchone()
+    model_row = db.execute("SELECT value FROM site_settings WHERE key='ai_model'").fetchone()
+    min_length_row = db.execute("SELECT value FROM site_settings WHERE key='ai_min_length'").fetchone()
+
+    api_url = api_url_row[0] if api_url_row else ''
+    api_key = api_key_row[0] if api_key_row else ''
+    model = model_row[0] if model_row else ''
+    min_length = int(min_length_row[0]) if min_length_row and min_length_row[0].isdigit() else 500
+
+    if not api_url or not api_key or not model:
+        return jsonify({"error": "AI设置不完整"}), 400
+
+    # 提取纯文本内容
+    content = item['content'] or item['summary'] or ''
+    text_content = re.sub(r'<[^>]+>', '', content)
+    text_content = re.sub(r'\s+', ' ', text_content).strip()
+
+    if len(text_content) < min_length:
+        return jsonify({"error": f"文章字数不足{min_length}字，无需总结"}), 400
+
+    # 同一篇并发保护
+    with _summary_inflight_lock:
+        if item_id in _summary_inflight:
+            return jsonify({"ok": False, "error": "正在生成中，请稍候", "retryable": True}), 429
+        _summary_inflight.add(item_id)
+
+    try:
+        summary, err = _call_summary_model(api_url, api_key, model, item['title'], text_content)
+        if not summary:
+            logging.getLogger().warning(f"[AI] 摘要生成失败 item={item_id}: {err}")
+            return jsonify({"ok": False, "error": err, "retryable": True}), 502
+
         now = datetime.now(timezone.utc).isoformat()
+        # REPLACE 会重建行，audio_status / audio_path 随之清空，等下方后台重新合成
         db.execute("INSERT OR REPLACE INTO article_summaries (item_id, summary, created_at) VALUES (?, ?, ?)",
                    (item_id, summary, now))
         db.commit()
-        
+
+        # 旧音频与旧摘要不再匹配，直接删除，避免播放到过期内容
+        stale_audio = os.path.join(
+            os.path.dirname(os.path.abspath(__file__)), "audio_cache", f"{item_id}.wav"
+        )
+        try:
+            if os.path.exists(stale_audio):
+                os.remove(stale_audio)
+        except OSError:
+            logging.getLogger().warning(f"[AI] 旧音频删除失败 item={item_id}")
+
         # 摘要生成完成后，后台自动合成TTS音频
-        import threading
         def _bg_tts(iid, stxt):
             try:
                 with app.app_context():
                     _do_tts_for_item(iid, stxt)
             except Exception:
-                import logging
                 logging.getLogger().exception(f"[BG TTS] Error for item {iid}")
-        t = threading.Thread(target=_bg_tts, args=(item_id, summary), daemon=True)
-        t.start()
-        
-        return jsonify({"ok": True, "summary": summary, "cached": False})
-        
-    except requests.exceptions.Timeout:
-        return jsonify({"error": "API调用超时"}), 500
-    except requests.exceptions.ConnectionError:
-        return jsonify({"error": "无法连接到API"}), 500
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        threading.Thread(target=_bg_tts, args=(item_id, summary), daemon=True).start()
+
+        return jsonify({"ok": True, "summary": summary, "cached": False, "regenerated": force})
+    finally:
+        with _summary_inflight_lock:
+            _summary_inflight.discard(item_id)
 
 
     """更新头像和显示名"""
@@ -1745,8 +1847,8 @@ def tts_speak():
 
 
 def _generate_summary_for_item(item_id):
-    """为指定文章生成 AI 摘要（后台用），返回摘要文本或 None"""
-    import re
+    """为指定文章生成 AI 摘要（后台用），返回摘要文本或 None。
+    只有通过质量校验的摘要才会落库，失败不留脏数据。"""
     db = get_db()
     item = db.execute(
         "SELECT id, title, content, summary FROM items WHERE id=?", (item_id,)
@@ -1758,51 +1860,25 @@ def _generate_summary_for_item(item_id):
     text_content = re.sub(r'\s+', ' ', text_content).strip()
     if len(text_content) < 500:
         return None
-    prompt = f"""请对以下文章进行总结，要求：
-1. 用简体中文
-2. 总结约400字左右的一段话，不要换行，不要带markdown
-3. 提取核心观点和关键信息
-4. 保持客观中立
-5. 引号要使用中文直角引号「」
 
-文章标题：{item['title'] or '无标题'}
-
-文章内容：
-{text_content[:8000]}
-
-请生成总结："""
-    try:
-        api_url_row = db.execute("SELECT value FROM site_settings WHERE key='ai_api_url'").fetchone()
-        api_key_row = db.execute("SELECT value FROM site_settings WHERE key='ai_api_key'").fetchone()
-        model_row   = db.execute("SELECT value FROM site_settings WHERE key='ai_model'").fetchone()
-        if not api_url_row or not api_key_row or not model_row:
-            return None
-        api_url = api_url_row[0]
-        api_key = api_key_row[0]
-        model   = model_row[0]
-        import requests
-        r = requests.post(api_url, headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"},
-                          json={"model": model, "messages": [{"role": "user", "content": prompt}], "max_tokens": 800, "temperature": 0.7},
-                          timeout=60)
-        if r.status_code != 200:
-            return None
-        result = r.json()
-        summary = None
-        if "choices" in result and len(result["choices"]) > 0:
-            summary = result["choices"][0]["message"]["content"]
-        elif "response" in result:
-            summary = result["response"]
-        if summary:
-            from datetime import datetime, timezone
-            now = datetime.now(timezone.utc).isoformat()
-            db.execute("INSERT OR REPLACE INTO article_summaries (item_id, summary, created_at) VALUES (?, ?, ?)",
-                       (item_id, summary, now))
-            db.commit()
-        return summary
-    except Exception as e:
-        import logging
-        logging.getLogger().error(f"Summary generation failed for item {item_id}: {e}")
+    api_url_row = db.execute("SELECT value FROM site_settings WHERE key='ai_api_url'").fetchone()
+    api_key_row = db.execute("SELECT value FROM site_settings WHERE key='ai_api_key'").fetchone()
+    model_row = db.execute("SELECT value FROM site_settings WHERE key='ai_model'").fetchone()
+    if not api_url_row or not api_key_row or not model_row:
         return None
+
+    summary, err = _call_summary_model(
+        api_url_row[0], api_key_row[0], model_row[0], item["title"], text_content
+    )
+    if not summary:
+        logging.getLogger().error(f"[BG] 摘要生成失败 item={item_id}: {err}")
+        return None
+
+    now = datetime.now(timezone.utc).isoformat()
+    db.execute("INSERT OR REPLACE INTO article_summaries (item_id, summary, created_at) VALUES (?, ?, ?)",
+               (item_id, summary, now))
+    db.commit()
+    return summary
 
 
 def _do_tts_for_item(item_id, summary_text=None):
@@ -1891,9 +1967,8 @@ def _ensure_summary_and_tts(item_id):
     if not row or not row[0]:
         summary_text = _generate_summary_for_item(item_id)
         if not summary_text:
+            # 生成失败：不写空摘要行，避免下次被误判为"已有摘要"而永远拿不到内容
             logger.error(f"[BG] Could not generate summary for item {item_id}")
-            db.execute("INSERT OR REPLACE INTO article_summaries (item_id, summary, audio_status, created_at)\n                             VALUES (?, '', 'error', datetime('now'))", (item_id,))
-            db.commit()
             return
     else:
         summary_text = row[0]
@@ -1971,8 +2046,9 @@ def get_summary_status(item_id):
     
     db = get_db()
     cached = db.execute("SELECT summary FROM article_summaries WHERE item_id=?", (item_id,)).fetchone()
-    
-    if cached:
+
+    # 空/过短/拒答的历史缓存视为没有摘要，让前端重新触发
+    if cached and _summary_issue(cached[0]) is None:
         return jsonify({"ok": True, "has_summary": True, "summary": cached[0]})
     else:
         return jsonify({"ok": True, "has_summary": False})

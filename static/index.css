@@ -1988,8 +1988,41 @@ mark.annotation:hover::after { opacity: 1; }
   border-bottom: 1px solid color-mix(in srgb, var(--primary) 12%, var(--border));
 }
 .ai-summary-box-header i { font-size: 14px; }
+/* 头部右侧操作区：朗读 / 重新总结 */
+.ai-summary-actions {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.ai-summary-icon-btn {
+  background: none;
+  border: none;
+  padding: 3px 7px;
+  border-radius: 5px;
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+  color: var(--primary);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  transition: background .15s, color .15s;
+}
+.ai-summary-icon-btn:hover { background: color-mix(in srgb, var(--primary) 12%, transparent); }
+.ai-summary-icon-btn:active { transform: scale(0.94); }
+.ai-summary-box--err .ai-summary-retry-btn {
+  color: #dc3545;
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 600;
+}
+.ai-summary-box--err .ai-summary-retry-btn:hover { background: color-mix(in srgb, #dc3545 12%, transparent); }
 .ai-summary-box-body { color: var(--text1); }
 .ai-summary-box--err {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   background: color-mix(in srgb, #dc3545 6%, var(--card));
   border-color: color-mix(in srgb, #dc3545 18%, var(--border));
   color: #dc3545;

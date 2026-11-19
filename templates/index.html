@@ -672,6 +672,7 @@ const I18N = {
     test_connection: "測試連接", api_url_ph: "https://api.openai.com/v1/chat/completions",
     api_key_ph: "sk-...", model_ph: "gpt-3.5-turbo", ai_summary_btn: "AI總結",
     ai_summarizing: "正在總結...", ai_summary_result: "AI摘要", test_success: "連接成功",
+    ai_regenerate: "重新總結", ai_regenerating: "正在重新總結...", ai_retry: "重試",
     test_failed: "連接失敗", ai_save_success: "AI設置已保存", article_too_short: "文章字數不足，無需總結",
     provider_label: "服務商", provider_aliyun: "阿裏雲", provider_tencent: "騰訊雲", provider_volcano: "火山引擎", provider_volcano_ark: "火山方舟", provider_siliconflow: "矽基流動", provider_qiniu: "七牛雲", provider_deepseek: "DeepSeek", provider_moonshot: "月之暗面", provider_zhipu: "智譜", provider_stepfun: "階躍星辰", provider_sensenova: "商湯", provider_minimax: "MiniMax", provider_custom: "自定義",
   },
@@ -723,6 +724,7 @@ const I18N = {
     test_connection: "测试连接", api_url_ph: "https://api.openai.com/v1/chat/completions",
     api_key_ph: "sk-...", model_ph: "gpt-3.5-turbo", ai_summary_btn: "AI总结",
     ai_summarizing: "正在总结...", ai_summary_result: "AI摘要", test_success: "连接成功",
+    ai_regenerate: "重新总结", ai_regenerating: "正在重新总结...", ai_retry: "重试",
     test_failed: "连接失败", ai_save_success: "AI设置已保存", article_too_short: "文章字数不足，无需总结",
     provider_label: "服务商", provider_aliyun: "阿里云", provider_tencent: "腾讯云", provider_volcano: "火山引擎", provider_volcano_ark: "火山方舟", provider_siliconflow: "硅基流动", provider_qiniu: "七牛云", provider_deepseek: "DeepSeek", provider_moonshot: "月之暗面", provider_zhipu: "智谱", provider_stepfun: "阶跃星辰", provider_sensenova: "商汤", provider_minimax: "MiniMax", provider_custom: "自定义",
   }
@@ -1638,6 +1640,9 @@ async function updateFeedGroup(feedId, groupId) {
 let detailScrollHandler = null; // 全局滚动监听器引用,用于切换时清理
 
 /* ── AI总结功能 ── */
+// 每次发起总结递增，用于丢弃过期响应（切换文章 / 重复点击）
+let _aiSummarySeq = 0;
+
 async function showAiSummary(idx) {
   const item = state.items[idx]; if (!item) return;
   showDetail(idx);
@@ -1650,14 +1655,30 @@ async function showAiSummaryFromDetail() {
   await _doAiSummary(item.id);
 }
 
-  async function _doAiSummary(itemId) {
+// 重新总结：忽略缓存强制重跑（网络抖动、模型返回残缺时的兜底）
+async function regenerateSummary() {
+  const item = state.items[state.currentItemIndex]; if (!item) return;
+  await _doAiSummary(item.id, true);
+}
+
+function _aiSummaryErrorBox(msg) {
+  return `<div class="ai-summary-box ai-summary-box--err">
+      <i class="fas fa-circle-exclamation"></i> <span>${esc(msg)}</span>
+      <button class="ai-summary-icon-btn ai-summary-retry-btn" onclick="regenerateSummary()" title="${t('ai_regenerate')}">
+        <i class="fas fa-rotate-right"></i> ${t('ai_retry')}
+      </button>
+    </div>`;
+}
+
+async function _doAiSummary(itemId, force = false) {
   const summaryContainer = document.getElementById("ai-summary-container");
   const detailAiBtn = document.getElementById("detail-ai-btn");
   if (!summaryContainer) return;
+  const seq = ++_aiSummarySeq;
 
-  // 字数不足时直接提示，不调用 API
+  // 字数不足时直接提示，不调用 API（强制重新生成时跳过该判断）
   const item = state.items.find(x => x.id === itemId);
-  if (item) {
+  if (!force && item) {
     const contentLen = (item.content || item.summary || '').length;
     if (contentLen < (state.aiSettings?.minLength || 500)) {
       summaryContainer.innerHTML = `<div class="ai-summary-box"><i class="fas fa-info-circle" style="margin-right:6px"></i>${t('article_too_short')}</div>`;
@@ -1671,19 +1692,29 @@ async function showAiSummaryFromDetail() {
     detailAiBtn.classList.add("ai-icon-animating");
   }
 
-  summaryContainer.innerHTML = `<div class="ai-summary-loading"><span class="ai-dot-bar"><span></span><span></span><span></span></span> ${t('ai_summarizing')}</div>`;
+  summaryContainer.innerHTML = `<div class="ai-summary-loading"><span class="ai-dot-bar"><span></span><span></span><span></span></span> ${force ? t('ai_regenerating') : t('ai_summarizing')}</div>`;
   summaryContainer.style.display = 'block';
   try {
-    const res = await authFetch(`/ai/summarize/${itemId}`, { method: 'POST' });
+    const res = await authFetch(`/ai/summarize/${itemId}`, {
+      method: 'POST',
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ force: !!force })
+    });
     const d = await res.json();
+    if (seq !== _aiSummarySeq) return; // 已切走或已发起新请求，丢弃过期响应
     if (d.ok) {
       currentSummaryText = d.summary;
       summaryContainer.innerHTML = `<div class="ai-summary-box">
         <div class="ai-summary-box-header">
           <img src="/static/icons/ai.svg" style="width:1em;height:1em;vertical-align:middle"> ${t('ai_summary_result')}
-          <button id="detail-tts-btn" onclick="playTTS()" style="margin-left:auto;background:none;border:none;cursor:pointer;padding:2px 6px;font-size:13px;color:var(--primary);border-radius:4px;display:inline-flex;align-items:center;gap:4px;" title="播放朗读">
-            <i class="fas fa-volume-up"></i>
-          </button>
+          <div class="ai-summary-actions">
+            <button id="detail-tts-btn" class="ai-summary-icon-btn" onclick="playTTS()" title="${t('ai_tab_tts')}">
+              <i class="fas fa-volume-up"></i>
+            </button>
+            <button class="ai-summary-icon-btn" onclick="regenerateSummary()" title="${t('ai_regenerate')}">
+              <i class="fas fa-rotate-right"></i>
+            </button>
+          </div>
         </div>
         <div class="ai-summary-box-body">${esc(d.summary)}</div>
       </div>`;
@@ -1691,13 +1722,14 @@ async function showAiSummaryFromDetail() {
       const ttsBtn2 = document.getElementById("detail-tts-btn");
       if (ttsBtn2) ttsBtn2.style.display = (currentUser && state.aiSettings && state.aiSettings.enabled && state.ttsSettings && state.ttsSettings.enabled) ? 'inline-flex' : 'none';
     } else {
-      summaryContainer.innerHTML = `<div class="ai-summary-box ai-summary-box--err"><i class="fas fa-circle-exclamation"></i> ${esc(d.error || t('test_failed'))}</div>`;
+      summaryContainer.innerHTML = _aiSummaryErrorBox(d.error || t('test_failed'));
     }
   } catch(e) {
-    summaryContainer.innerHTML = `<div class="ai-summary-box ai-summary-box--err"><i class="fas fa-circle-exclamation"></i> ${t('network_error')}</div>`;
+    if (seq !== _aiSummarySeq) return;
+    summaryContainer.innerHTML = _aiSummaryErrorBox(t('network_error'));
   } finally {
     // 请求结束移除旋转动画
-    if (detailAiBtn) {
+    if (seq === _aiSummarySeq && detailAiBtn) {
       detailAiBtn.classList.remove("ai-icon-animating");
     }
   }
