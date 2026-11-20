@@ -123,6 +123,9 @@ docker compose up -d
 | 变量 | 默认值 | 说明 |
 |------|--------|------|
 | `DB_PATH` | `data/rss.db`（项目 data 目录） | SQLite 数据库文件路径 |
+| `SITE_URL` | 按请求 Host 自动推断 | 站点根地址，用于生成 canonical、Open Graph 与 `sitemap.xml`。反代、端口转发或多域名场景建议显式设置，如 `https://rss.example.com` |
+
+> 个人主页 `/people/<username>` 为服务端渲染，可被搜索引擎收录；`/robots.txt` 与 `/sitemap.xml` 由应用动态生成（sitemap 会列出首页、报纸页和每个用户的收藏/笔记分页）。
 
 ### 管理员设置
 

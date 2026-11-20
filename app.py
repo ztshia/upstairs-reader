@@ -9,8 +9,10 @@ import feedparser
 import requests
 from datetime import datetime, timezone
 from werkzeug.utils import secure_filename
-from flask import Flask, request, jsonify, g, render_template
+from flask import Flask, request, jsonify, g, render_template, Response, redirect
 from threading import Thread, Lock
+import math
+import json
 import os
 import re
 import sys
@@ -31,6 +33,13 @@ app = Flask(__name__)
 # 模板改动后无需重启即可生效（Jinja 默认会缓存已编译模板）
 app.config["TEMPLATES_AUTO_RELOAD"] = True
 
+# 反代（Nginx/Caddy）场景下还原真实协议与 Host，保证 canonical / sitemap 用 https
+try:
+    from werkzeug.middleware.proxy_fix import ProxyFix
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
+except Exception:
+    pass
+
 # ── 禁止缓存 HTML（开发阶段）──
 @app.after_request
 def no_cache(response):
@@ -48,6 +57,48 @@ def traditional_to_simplified(text):
     if not text:
         return ''
     return zhconv.convert(text, 'zh-cn')
+
+
+@app.template_filter('note_last')
+def note_last(note_str):
+    """从笔记 JSON 中取出最新一条 → {'note': str, 'text': str} 或 None"""
+    if not note_str:
+        return None
+    try:
+        arr = json.loads(note_str)
+    except Exception:
+        return {"note": note_str, "text": ""}
+    if isinstance(arr, dict):
+        arr = [arr]
+    if not isinstance(arr, list) or not arr:
+        return None
+    n = arr[-1]
+    if not isinstance(n, dict):
+        return {"note": str(n), "text": ""}
+    note = (n.get("note") or "").strip()
+    text = (n.get("text") or "").strip()
+    if not note and not text:
+        return None
+    return {"note": note, "text": text}
+
+
+@app.template_filter('ts_date')
+def ts_date(ts):
+    """Unix 时间戳 → YYYY-MM-DD（服务端渲染用）"""
+    try:
+        return datetime.fromtimestamp(int(ts), timezone.utc).strftime("%Y-%m-%d")
+    except Exception:
+        return ""
+
+
+def _site_base() -> str:
+    """站点根 URL：优先 SITE_URL 环境变量，否则用请求头推断（兼容反代）"""
+    env = os.environ.get("SITE_URL", "").rstrip("/")
+    if env:
+        return env
+    proto = request.headers.get("X-Forwarded-Proto", request.scheme)
+    host = request.headers.get("X-Forwarded-Host", request.host)
+    return f"{proto}://{host}"
 
 # Resolve DB path relative to this script file (works even when cwd differs from script dir)
 def _get_script_dir():
@@ -470,7 +521,7 @@ def login_page():
 
 @app.route("/")
 def index():
-    return render_template("index.html")
+    return render_template("index.html", site_url=_site_base())
 
 
 @app.route("/newspaper")
@@ -478,18 +529,244 @@ def newspaper():
     return render_template("newspaper.html")
 
 
+# ── 个人主页数据（页面 SSR 与 API 共用同一套查询）────────────────
+
+PEOPLE_PAGE_SIZE = 20
+
+_STARRED_WHERE = "ui.user_id=? AND ui.is_starred=1"
+_NOTES_WHERE = "ui.user_id=? AND ui.note IS NOT NULL AND ui.note != '' AND ui.note != '[]'"
+
+_PROFILE_ITEM_SQL = """
+    SELECT i.id, i.title, i.link, i.author, i.content, i.summary, i.published, i.created_on_time,
+           COALESCE(f.custom_title, f.title) AS feed_title, f.icon_url AS feed_icon, f.site_url AS feed_site_url,
+           ui.is_read, ui.is_starred{extra_note}
+    FROM user_items ui
+    JOIN items i ON i.id=ui.item_id
+    JOIN feeds f ON f.id=i.feed_id
+    WHERE {where}
+    ORDER BY i.created_on_time DESC
+    LIMIT ? OFFSET ?
+"""
+
+
+def _profile_counts(db, uid):
+    """返回 (收藏数, 笔记数)；笔记数与列表口径保持一致（排除空数组）"""
+    starred = db.execute(
+        f"SELECT COUNT(*) FROM user_items ui WHERE {_STARRED_WHERE}", (uid,)
+    ).fetchone()[0]
+    notes = db.execute(
+        f"SELECT COUNT(*) FROM user_items ui WHERE {_NOTES_WHERE}", (uid,)
+    ).fetchone()[0]
+    return starred, notes
+
+
+def _profile_items(db, uid, tab="starred", limit=PEOPLE_PAGE_SIZE, offset=0):
+    """取某用户某个 tab 下的分页文章列表"""
+    if tab == "notes":
+        sql = _PROFILE_ITEM_SQL.format(where=_NOTES_WHERE, extra_note=", ui.note")
+    else:
+        sql = _PROFILE_ITEM_SQL.format(where=_STARRED_WHERE, extra_note="")
+    rows = db.execute(sql, (uid, limit, offset)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def _profile_seo(display_name, username, starred_count, notes_count, tab, items, canonical, avatar=""):
+    """构造 description / og / JSON-LD"""
+    tab_label = "笔记" if tab == "notes" else "收藏"
+    base_desc = (
+        f"{display_name}（@{username}）在階上悦读的{tab_label}："
+        f"{starred_count} 篇收藏、{notes_count} 条笔记。"
+    )
+    desc = base_desc
+    pool = [it["title"].strip() for it in items[:3] if it.get("title")]
+    picked = []
+    for t in pool:  # 逐个尝试塞标题，保证描述不超长也不截断书名号
+        trial = picked + [t]
+        if len(base_desc + "包括《" + "》《".join(trial) + "》。") <= 100:
+            picked = trial
+    if picked:
+        desc = base_desc + "包括《" + "》《".join(picked) + "》。"
+
+    person = {
+        "@type": "Person",
+        "name": display_name,
+        "alternateName": username,
+        "url": canonical,
+    }
+    if avatar:
+        person["image"] = avatar
+
+    item_list = {
+        "@type": "ItemList",
+        "numberOfItems": len(items),
+        "itemListElement": [
+            {
+                "@type": "ListItem",
+                "position": i + 1,
+                "name": it.get("title") or "无标题",
+                **({"url": it["link"]} if it.get("link") else {}),
+            }
+            for i, it in enumerate(items)
+        ],
+    } if items else None
+
+    ld = {
+        "@context": "https://schema.org",
+        "@type": "ProfilePage",
+        "url": canonical,
+        "name": f"{display_name} - 階上悦读",
+        "description": desc,
+        "inLanguage": "zh-CN",
+        "mainEntity": person,
+    }
+    if item_list:
+        ld["hasPart"] = item_list
+    return desc, ld
+
+
+def _json_ld_tag(obj) -> str:
+    return json.dumps(obj, ensure_ascii=False).replace("</", "<\\/")
+
+
 @app.route("/people/<username>")
 def people_page(username):
-    """个人主页"""
+    """个人主页（服务端渲染，可被搜索引擎收录）"""
     db = get_db()
     user = db.execute(
         "SELECT id, username, display_name, avatar, created_at FROM users WHERE username=?",
         (username,)
     ).fetchone()
     if not user:
-        return render_template("index.html"), 404
-    return render_template("people.html", profile_user=dict(user))
+        return render_template("404.html", username=username), 404
 
+    uid = user["id"]
+    display_name = user["display_name"] or user["username"]
+
+    tab = request.args.get("tab", "starred")
+    if tab not in ("starred", "notes"):
+        tab = "starred"
+
+    starred_count, notes_count = _profile_counts(db, uid)
+    total = starred_count if tab == "starred" else notes_count
+    total_pages = max(1, math.ceil(total / PEOPLE_PAGE_SIZE))
+    page = request.args.get("page", 1, type=int) or 1
+    page = min(max(page, 1), total_pages)
+    offset = (page - 1) * PEOPLE_PAGE_SIZE
+    items = _profile_items(db, uid, tab, PEOPLE_PAGE_SIZE, offset)
+
+    base = _site_base()
+    path = f"/people/{user['username']}"
+    qs = []
+    if tab != "starred":
+        qs.append(f"tab={tab}")
+    if page > 1:
+        qs.append(f"page={page}")
+    canonical = base + path + ("?" + "&".join(qs) if qs else "")
+
+    desc, ld = _profile_seo(display_name, user["username"], starred_count, notes_count,
+                            tab, items, canonical, user["avatar"] or "")
+
+    def _page_url(p):
+        parts = []
+        if tab != "starred":
+            parts.append(f"tab={tab}")
+        if p > 1:
+            parts.append(f"page={p}")
+        return path + ("?" + "&".join(parts) if parts else "")
+
+    # 参数归一化：越界页码/未知 tab/冗余参数 → 301 到规范 URL，避免重复内容
+    canonical_qs = _page_url(page).split("?", 1)[1] if "?" in _page_url(page) else ""
+    if request.query_string.decode() != canonical_qs:
+        return redirect(_page_url(page), code=301)
+
+    return render_template(
+        "people.html",
+        profile_user=dict(user),
+        items=items,
+        tab=tab,
+        page=page,
+        total=total,
+        total_pages=total_pages,
+        starred_count=starred_count,
+        notes_count=notes_count,
+        page_size=PEOPLE_PAGE_SIZE,
+        canonical=canonical,
+        meta_description=desc,
+        og_image=(user["avatar"] or (base + "/static/logo_big.png")),
+        json_ld=_json_ld_tag(ld),
+        page_url=_page_url,
+        base_url=base,
+        last_updated=(items[0]["created_on_time"] if items else None),
+    )
+
+
+@app.route("/robots.txt")
+def robots_txt():
+    body = (
+        "User-agent: *\n"
+        "Allow: /\n"
+        "Disallow: /api/\n"
+        "Disallow: /login\n"
+        "Disallow: /fever\n"
+        "\n"
+        f"Sitemap: {_site_base()}/sitemap.xml\n"
+    )
+    return Response(body, mimetype="text/plain")
+
+
+@app.route("/sitemap.xml")
+def sitemap_xml():
+    """动态 sitemap：首页 / 报纸 / 每个用户的收藏页与笔记页"""
+    db = get_db()
+    base = _site_base()
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    urls = [
+        {"loc": base + "/", "lastmod": today, "changefreq": "daily", "priority": "1.0"},
+        {"loc": base + "/newspaper", "lastmod": today, "changefreq": "weekly", "priority": "0.7"},
+    ]
+    users = db.execute("""
+        SELECT u.username,
+               (SELECT MAX(i.created_on_time) FROM user_items ui
+                  JOIN items i ON i.id=ui.item_id
+                 WHERE ui.user_id=u.id AND ui.is_starred=1) AS last_starred,
+               (SELECT COUNT(*) FROM user_items ui WHERE ui.user_id=u.id AND ui.is_starred=1) AS starred_count,
+               (SELECT COUNT(*) FROM user_items ui
+                 WHERE ui.user_id=u.id AND ui.note IS NOT NULL AND ui.note != '' AND ui.note != '[]') AS notes_count
+        FROM users u
+    """).fetchall()
+
+    for u in users:
+        uname = u["username"]
+        ts = u["last_starred"]
+        lastmod = (
+            datetime.fromtimestamp(int(ts), timezone.utc).strftime("%Y-%m-%d") if ts else today
+        )
+        urls.append({"loc": f"{base}/people/{uname}", "lastmod": lastmod,
+                     "changefreq": "daily", "priority": "0.8"})
+        n_pages = max(1, math.ceil((u["starred_count"] or 0) / PEOPLE_PAGE_SIZE))
+        for p in range(2, n_pages + 1):
+            urls.append({"loc": f"{base}/people/{uname}?page={p}", "lastmod": lastmod,
+                         "changefreq": "weekly", "priority": "0.5"})
+        if u["notes_count"]:
+            urls.append({"loc": f"{base}/people/{uname}?tab=notes", "lastmod": lastmod,
+                         "changefreq": "weekly", "priority": "0.6"})
+            n_notes = max(1, math.ceil(u["notes_count"] / PEOPLE_PAGE_SIZE))
+            for p in range(2, n_notes + 1):
+                urls.append({"loc": f"{base}/people/{uname}?tab=notes&page={p}", "lastmod": lastmod,
+                             "changefreq": "weekly", "priority": "0.4"})
+
+    parts = ['<?xml version="1.0" encoding="UTF-8"?>',
+             '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">']
+    for it in urls:
+        parts.append(
+            "  <url><loc>{}</loc><lastmod>{}</lastmod>"
+            "<changefreq>{}</changefreq><priority>{}</priority></url>".format(
+                html.escape(it["loc"]), it["lastmod"], it["changefreq"], it["priority"])
+        )
+    parts.append("</urlset>")
+    resp = Response("\n".join(parts), mimetype="application/xml")
+    resp.headers["Cache-Control"] = "public, max-age=3600"
+    return resp
 
 
 @app.route("/api/user/<username>/profile", methods=["GET"])
@@ -506,18 +783,8 @@ def get_public_profile(username):
     uid = user[0]
     display_name = user[2] or user[1]
 
-    # 收藏数
-    starred_count = db.execute(
-        "SELECT COUNT(*) FROM user_items WHERE user_id=? AND is_starred=1", (uid,)
-    ).fetchone()[0]
+    starred_count, notes_count = _profile_counts(db, uid)
 
-    # 笔记数
-    notes_count = db.execute(
-        "SELECT COUNT(*) FROM user_items WHERE user_id=? AND note IS NOT NULL AND note != ''",
-        (uid,)
-    ).fetchone()[0]
-
-    # 收藏的文章（分页）
     limit = min(request.args.get("limit", 20, type=int), 50)
     offset = request.args.get("offset", 0, type=int)
     tab = request.args.get("tab", "starred")  # starred or notes
@@ -525,30 +792,10 @@ def get_public_profile(username):
     items = []
     total = 0
     if tab == "starred":
-        items = db.execute("""
-            SELECT i.id, i.title, i.link, i.author, i.content, i.summary, i.published, i.created_on_time,
-                   COALESCE(f.custom_title, f.title) AS feed_title, f.icon_url AS feed_icon, f.site_url AS feed_site_url,
-                   ui.is_read, ui.is_starred
-            FROM user_items ui
-            JOIN items i ON i.id=ui.item_id
-            JOIN feeds f ON f.id=i.feed_id
-            WHERE ui.user_id=? AND ui.is_starred=1
-            ORDER BY i.created_on_time DESC
-            LIMIT ? OFFSET ?
-        """, (uid, limit, offset)).fetchall()
+        items = _profile_items(db, uid, "starred", limit, offset)
         total = starred_count
     elif tab == "notes":
-        items = db.execute("""
-            SELECT i.id, i.title, i.link, i.author, i.content, i.summary, i.published, i.created_on_time,
-                   COALESCE(f.custom_title, f.title) AS feed_title, f.icon_url AS feed_icon, f.site_url AS feed_site_url,
-                   ui.is_read, ui.is_starred, ui.note
-            FROM user_items ui
-            JOIN items i ON i.id=ui.item_id
-            JOIN feeds f ON f.id=i.feed_id
-            WHERE ui.user_id=? AND ui.note IS NOT NULL AND ui.note != '' AND ui.note != '[]'
-            ORDER BY i.created_on_time DESC
-            LIMIT ? OFFSET ?
-        """, (uid, limit, offset)).fetchall()
+        items = _profile_items(db, uid, "notes", limit, offset)
         total = notes_count
 
     return jsonify({
@@ -558,12 +805,13 @@ def get_public_profile(username):
         "created_at": user[4],
         "starred_count": starred_count,
         "notes_count": notes_count,
-        "items": [dict(r) for r in items],
+        "items": items,
         "total": total,
         "limit": limit,
         "offset": offset,
         "tab": tab,
     })
+
 
 
 # ── Groups API ─────────────────────────────────────────────────

@@ -17,6 +17,7 @@ services:
       - ./static/avatars:/app/static/avatars
     environment:
       - DB_PATH=/data/rss.db
+      - SITE_URL=${SITE_URL:-}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5321/')"]
       interval: 30s

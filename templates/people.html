@@ -1,12 +1,30 @@
 <!DOCTYPE html>
-<html lang="zh" class="light">
+<html lang="zh-CN" class="light">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="階上悦读" />
-  <title>{{ profile_user.display_name or profile_user.username }} - 階上悦读</title>
+  <meta name="mobile-web-app-capable" content="yes" />
+  <title>{{ profile_user.display_name or profile_user.username }}{% if tab == 'notes' %}的笔记{% else %}的收藏{% endif %}{% if page > 1 %} - 第{{ page }}页{% endif %} - 階上悦读</title>
+  <meta name="description" content="{{ meta_description }}" />
+  <meta name="author" content="{{ profile_user.display_name or profile_user.username }}" />
+  <meta name="robots" content="index, follow, max-image-preview:large" />
+  <link rel="canonical" href="{{ canonical }}" />
+  {% if page > 1 %}<link rel="prev" href="{{ base_url }}{{ page_url(page - 1) }}" />{% endif %}
+  {% if page < total_pages %}<link rel="next" href="{{ base_url }}{{ page_url(page + 1) }}" />{% endif %}
+  <meta property="og:type" content="profile" />
+  <meta property="og:site_name" content="階上悦读" />
+  <meta property="og:title" content="{{ profile_user.display_name or profile_user.username }}{% if tab == 'notes' %}的笔记{% else %}的收藏{% endif %} - 階上悦读" />
+  <meta property="og:description" content="{{ meta_description }}" />
+  <meta property="og:url" content="{{ canonical }}" />
+  <meta property="og:image" content="{{ og_image }}" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="{{ profile_user.display_name or profile_user.username }} - 階上悦读" />
+  <meta name="twitter:description" content="{{ meta_description }}" />
+  <meta name="twitter:image" content="{{ og_image }}" />
+  <script type="application/ld+json">{{ json_ld|safe }}</script>
   <link rel="stylesheet" href="/static/index.css?v=25" />
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" integrity="sha512-DTOQO9RWCH3ppGqcWaEA1BIZOC6xxalwEsw9c2QQeAIftl+Vegovlnee1c9QX4TctnWMn13TZye+giMm8e2LwA==" crossorigin="anonymous" referrerpolicy="no-referrer" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -87,6 +105,7 @@
     .stat-item {
       display: flex; align-items: baseline; gap: 4px;
       cursor: pointer; transition: color 0.2s;
+      text-decoration: none; color: inherit;
     }
     .stat-item:hover { color: var(--primary); }
     .stat-value {
@@ -106,7 +125,8 @@
       padding: 10px 20px; font-size: 14px; font-weight: 500;
       color: var(--text3); background: none; border: none;
       cursor: pointer; position: relative; font-family: inherit;
-      transition: color 0.2s;
+      transition: color 0.2s; text-decoration: none;
+      display: inline-flex; align-items: center;
     }
     .tab-btn.active {
       color: var(--text);
@@ -186,19 +206,22 @@
     .empty-state i { font-size: 40px; margin-bottom: 12px; opacity: 0.4; display: block; }
     .empty-state p { font-size: 14px; }
 
-    /* 加载更多 */
-    .load-more {
-      text-align: center; padding: 16px;
+    /* 分页 */
+    .pager {
+      display: flex; align-items: center; justify-content: center; gap: 6px;
+      padding: 20px 0 10px; flex-wrap: wrap;
     }
-    .load-more button {
-      padding: 8px 24px; border-radius: 8px;
-      background: var(--surface); border: 1px solid var(--border);
-      color: var(--text2); font-size: 13px; cursor: pointer;
-      font-family: inherit; transition: all 0.2s;
+    .pager a, .pager span {
+      min-width: 34px; height: 34px; padding: 0 10px;
+      display: inline-flex; align-items: center; justify-content: center;
+      border-radius: 8px; font-size: 13px; text-decoration: none;
+      background: var(--surface); border: 1px solid var(--border); color: var(--text2);
+      transition: all 0.2s;
     }
-    .load-more button:hover {
-      background: var(--hover-bg); color: var(--text);
-    }
+    .pager a:hover { background: var(--hover-bg); color: var(--text); border-color: var(--primary); }
+    .pager .current { background: var(--primary); border-color: var(--primary); color: #fff; font-weight: 600; }
+    .pager .gap { background: none; border: none; color: var(--text3); }
+    .pager .disabled { opacity: 0.4; }
 
     /* 响应式 */
     @media (max-width: 480px) {
@@ -227,170 +250,89 @@
   <div class="profile-card">
     <div class="profile-header">
       {% if profile_user.avatar %}
-      <img class="avatar" src="{{ profile_user.avatar }}" alt="{{ profile_user.display_name or profile_user.username }}" onerror="this.style.display='none';this.nextElementSibling.style.display='flex'" />
+      <img class="avatar" src="{{ profile_user.avatar }}" alt="{{ profile_user.display_name or profile_user.username }}的头像" width="72" height="72" loading="eager" onerror="this.style.display='none';this.nextElementSibling.style.display='flex'" />
       <div class="avatar-placeholder" style="display:none">{{ (profile_user.display_name or profile_user.username)[0] }}</div>
       {% else %}
       <div class="avatar-placeholder">{{ (profile_user.display_name or profile_user.username)[0] }}</div>
       {% endif %}
       <div class="profile-info">
-        <div class="profile-name">{{ profile_user.display_name or profile_user.username }}</div>
+        <h1 class="profile-name">{{ profile_user.display_name or profile_user.username }}</h1>
         <div class="profile-username">@{{ profile_user.username }}</div>
         <div class="profile-stats">
-          <div class="stat-item" onclick="switchTab('starred')" id="stat-starred">
-            <span class="stat-value" id="starred-count">-</span>
+          <a class="stat-item" href="/people/{{ profile_user.username }}" id="stat-starred">
+            <span class="stat-value" id="starred-count">{{ starred_count }}</span>
             <span class="stat-label">收藏</span>
-          </div>
-          <div class="stat-item" onclick="switchTab('notes')" id="stat-notes">
-            <span class="stat-value" id="notes-count">-</span>
+          </a>
+          <a class="stat-item" href="/people/{{ profile_user.username }}?tab=notes" id="stat-notes">
+            <span class="stat-value" id="notes-count">{{ notes_count }}</span>
             <span class="stat-label">笔记</span>
-          </div>
+          </a>
         </div>
       </div>
     </div>
   </div>
 
   <!-- Tab 切换 -->
-  <div class="tabs">
-    <button class="tab-btn active" data-tab="starred" onclick="switchTab('starred')">
-      <i class="fas fa-star" style="margin-right:4px;font-size:12px"></i> 收藏
-    </button>
-    <button class="tab-btn" data-tab="notes" onclick="switchTab('notes')">
-      <i class="fas fa-sticky-note" style="margin-right:4px;font-size:12px"></i> 笔记
-    </button>
-  </div>
+  <nav class="tabs">
+    <a class="tab-btn {% if tab == 'starred' %}active{% endif %}" href="/people/{{ profile_user.username }}" {% if tab == 'starred' %}aria-current="page"{% endif %}>
+      <i class="fas fa-star" style="margin-right:4px;font-size:12px"></i> 收藏（{{ starred_count }}）
+    </a>
+    <a class="tab-btn {% if tab == 'notes' %}active{% endif %}" href="/people/{{ profile_user.username }}?tab=notes" {% if tab == 'notes' %}aria-current="page"{% endif %}>
+      <i class="fas fa-sticky-note" style="margin-right:4px;font-size:12px"></i> 笔记（{{ notes_count }}）
+    </a>
+  </nav>
 
-  <!-- 文章列表 -->
-  <div class="items-container" id="items-list">
-    <div class="empty-state">
-      <i class="fas fa-spinner fa-spin"></i>
-      <p>加载中...</p>
-    </div>
-  </div>
+  <!-- 文章列表（服务端渲染，爬虫可直接读取） -->
+  <main class="items-container" id="items-list">
+    {% if items %}
+      {% for item in items %}
+      <a class="item-card" href="{{ item.link or '#' }}"{% if item.link %} target="_blank" rel="noopener nofollow"{% endif %}>
+        <h2 class="item-title">{{ item.title or '无标题' }}</h2>
+        <div class="item-meta">
+          {% if item.feed_icon %}<img src="{{ item.feed_icon }}" alt="" width="14" height="14" loading="lazy" style="width:14px;height:14px;border-radius:3px" onerror="this.style.display='none'" />{% endif %}
+          <span class="feed-title">{{ item.feed_title or '' }}</span>
+          {% if item.author %}<span>· {{ item.author }}</span>{% endif %}
+          {% if item.created_on_time %}<span>· {{ item.created_on_time|ts_date }}</span>{% endif %}
+        </div>
+        {% if tab == 'notes' %}
+          {% set n = item.note|note_last %}
+          {% if n %}
+          <div class="note-card">
+            {% if n.note %}<div class="note-my-comment"><i class="fas fa-comment"></i>{{ n.note }}</div>{% endif %}
+            {% if n.text %}<blockquote class="note-quote">{{ n.text }}</blockquote>{% endif %}
+          </div>
+          {% endif %}
+        {% endif %}
+      </a>
+      {% endfor %}
+
+      {% if total_pages > 1 %}
+      <nav class="pager" aria-label="分页">
+        {% if page > 1 %}<a href="{{ page_url(page - 1) }}" rel="prev">上一页</a>{% else %}<span class="disabled">上一页</span>{% endif %}
+        {% for p in range(1, total_pages + 1) %}
+          {% if p == 1 or p == total_pages or (p >= page - 2 and p <= page + 2) %}
+            {% if p == page %}<span class="current" aria-current="page">{{ p }}</span>{% else %}<a href="{{ page_url(p) }}">{{ p }}</a>{% endif %}
+          {% elif p == page - 3 or p == page + 3 %}
+            <span class="gap">…</span>
+          {% endif %}
+        {% endfor %}
+        {% if page < total_pages %}<a href="{{ page_url(page + 1) }}" rel="next">下一页</a>{% else %}<span class="disabled">下一页</span>{% endif %}
+      </nav>
+      {% endif %}
+    {% else %}
+      <div class="empty-state">
+        <i class="fas {% if tab == 'notes' %}fa-sticky-note{% else %}fa-star{% endif %}"></i>
+        <p>{% if tab == 'notes' %}暂无笔记{% else %}暂无收藏文章{% endif %}</p>
+      </div>
+    {% endif %}
+  </main>
+
+  <footer style="max-width:640px;margin:0 auto 40px;padding:0 20px;font-size:12px;color:var(--text3);text-align:center;line-height:1.8">
+    共 {{ starred_count }} 篇收藏 · {{ notes_count }} 条笔记{% if total_pages > 1 %} · 第 {{ page }}/{{ total_pages }} 页{% endif %}
+    <br /><a href="/" style="color:var(--text3)">階上悦读</a> — 自建的 RSS 阅读器
+  </footer>
 
   <script>
-    const username = "{{ profile_user.username }}";
-    let currentTab = "starred";
-    let currentOffset = 0;
-    let isLoading = false;
-
-    async function loadProfile() {
-      try {
-        const res = await fetch(`/api/user/${username}/profile?tab=${currentTab}&limit=20&offset=${currentOffset}`);
-        if (!res.ok) throw new Error("Failed to load profile");
-        const data = await res.json();
-
-        document.getElementById("starred-count").textContent = data.starred_count;
-        document.getElementById("notes-count").textContent = data.notes_count;
-
-        renderItems(data);
-      } catch (e) {
-        document.getElementById("items-list").innerHTML =
-          '<div class="empty-state"><i class="fas fa-exclamation-circle"></i><p>加载失败</p></div>';
-      }
-    }
-
-    function renderItems(data) {
-      const container = document.getElementById("items-list");
-      const items = data.items || [];
-
-      if (items.length === 0 && currentOffset === 0) {
-        const emptyIcon = currentTab === "starred" ? "fa-star" : "fa-sticky-note";
-        const emptyText = currentTab === "starred" ? "暂无收藏文章" : "暂无笔记";
-        container.innerHTML = `<div class="empty-state"><i class="fas ${emptyIcon}"></i><p>${emptyText}</p></div>`;
-        return;
-      }
-
-      let html = currentOffset === 0 ? "" : container.innerHTML.replace(/<div class="load-more[\s\S]*?<\/div>\s*$/, "");
-
-      items.forEach(item => {
-        const timeStr = item.created_on_time ? new Date(item.created_on_time * 1000).toLocaleDateString("zh-CN") : "";
-        html += `
-          <a class="item-card" href="${item.link || '#'}" target="_blank" rel="noopener">
-            <div class="item-title">${escapeHtml(item.title || "无标题")}</div>
-            <div class="item-meta">
-              ${item.feed_icon ? `<img src="${item.feed_icon}" style="width:14px;height:14px;border-radius:3px" onerror="this.style.display='none'" />` : ''}
-              <span class="feed-title">${escapeHtml(item.feed_title || "")}</span>
-              ${item.author ? `<span>· ${escapeHtml(item.author)}</span>` : ''}
-              ${timeStr ? `<span>· ${timeStr}</span>` : ''}
-            </div>
-            ${item.note && currentTab === "notes" ? renderNoteCard(item.note) : ''}
-          </a>`;
-      });
-
-      // 加载更多
-      if (currentOffset + items.length < data.total) {
-        html += `<div class="load-more"><button onclick="loadMore()">加载更多</button></div>`;
-      }
-
-      container.innerHTML = html;
-      isLoading = false;
-    }
-
-    function switchTab(tab) {
-      if (tab === currentTab && currentOffset === 0) return;
-      currentTab = tab;
-      currentOffset = 0;
-
-      // 更新 tab 样式
-      document.querySelectorAll(".tab-btn").forEach(btn => {
-        btn.classList.toggle("active", btn.dataset.tab === tab);
-      });
-
-      loadProfile();
-    }
-
-    function loadMore() {
-      currentOffset += 20;
-      loadProfile();
-    }
-
-    function renderNoteCard(noteStr) {
-      try {
-        const notes = JSON.parse(noteStr);
-        if (!Array.isArray(notes) || notes.length === 0) return "";
-        
-        // 取最新的笔记
-        const n = notes[notes.length - 1];
-        if (!n.note && !n.text) return "";
-        
-        return `
-          <div class="note-card">
-            ${n.note ? `<div class="note-my-comment"><i class="fas fa-comment"></i>${escapeHtml(n.note)}</div>` : ""}
-            ${n.text ? `<blockquote class="note-quote">${escapeHtml(n.text)}</blockquote>` : ""}
-          </div>`;
-      } catch (e) {
-        // 如果解析失败，当作纯文本显示
-        return `<div class="note-card"><div class="note-my-comment"><i class="fas fa-comment"></i>${escapeHtml(noteStr)}</div></div>`;
-      }
-    }
-
-    function renderNoteCard(noteStr) {
-      try {
-        const notes = JSON.parse(noteStr);
-        if (!Array.isArray(notes) || notes.length === 0) return "";
-        
-        // 取最新的笔记
-        const n = notes[notes.length - 1];
-        if (!n.note && !n.text) return "";
-        
-        return `
-          <div class="note-card">
-            ${n.note ? `<div class="note-my-comment"><i class="fas fa-comment"></i>${escapeHtml(n.note)}</div>` : ""}
-            ${n.text ? `<blockquote class="note-quote">${escapeHtml(n.text)}</blockquote>` : ""}
-          </div>`;
-      } catch (e) {
-        // 如果解析失败，当作纯文本显示
-        return `<div class="note-card"><div class="note-my-comment"><i class="fas fa-comment"></i>${escapeHtml(noteStr)}</div></div>`;
-      }
-    }
-
-    function escapeHtml(str) {
-      if (!str) return "";
-      const div = document.createElement("div");
-      div.textContent = str;
-      return div.innerHTML;
-    }
-
     // ── 主题切换 ──
     function applyTheme() {
       const theme = localStorage.getItem("rss_theme") || "light";
@@ -406,9 +348,6 @@
       localStorage.setItem("rss_theme", cur === "dark" ? "light" : "dark");
       applyTheme();
     });
-
-    // ── 注销登录 ──    // 初始加载
-    loadProfile();
   </script>
 </body>
 </html>

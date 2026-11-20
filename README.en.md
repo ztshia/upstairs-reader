@@ -123,6 +123,9 @@ The app will be available at **http://localhost:5321**.
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `DB_PATH` | `data/rss.db` (inside the project data dir) | SQLite database file path |
+| `SITE_URL` | Inferred from the request Host | Site root URL used for canonical links, Open Graph tags and `sitemap.xml`. Set it explicitly behind a reverse proxy, port forwarding or multiple domains, e.g. `https://rss.example.com` |
+
+> Profile pages (`/people/<username>`) are server-rendered and indexable. `/robots.txt` and `/sitemap.xml` are generated dynamically; the sitemap lists the home page, the newspaper page and every user's starred/notes pagination.
 
 ### Admin Settings
 
