@@ -13,8 +13,10 @@ FROM python:3.12-slim
 WORKDIR /app
 
 # 安装依赖（利用构建层缓存）
+# 国内直连 PyPI 常常读超时，默认走清华镜像；海外可用 --build-arg PIP_INDEX_URL=https://pypi.org/simple 覆盖。
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+ARG PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
+RUN pip install --no-cache-dir --timeout 60 --retries 5 -i "$PIP_INDEX_URL" -r requirements.txt
 
 # 拷贝应用代码与已构建的 Vue 产物
 COPY . .

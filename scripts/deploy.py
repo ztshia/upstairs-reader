@@ -102,6 +102,7 @@ def main() -> int:
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--no-restart", action="store_true")
     ap.add_argument("--rollback", metavar="TAG", help="回滚到指定镜像标签后退出")
+    ap.add_argument("--push", action="store_true", help="构建后把镜像推送到 Docker Hub")
     args = ap.parse_args()
 
     tmpdir = os.environ.get("TMPDIR", "/var/tmp")  # 本机 /tmp 是 10M tmpfs，放不下源码包
@@ -140,19 +141,31 @@ def main() -> int:
 
         print(f"== 构建 {IMAGE}:{args.tag}（约 1 分钟）==")
         o, e = r.run(build_cmd, timeout=1800)
-        if "DONE" not in e and "Successfully tagged" not in e and "writing image" not in e:
-            print("构建输出异常，检查上面的日志")
+        # buildkit 的 stderr 里成功时也有 "DONE"，必须显式抓失败标记，否则构建失败也会被当成成功。
+        if "failed to build" in e or "ERROR: process" in e or "did not complete successfully" in e:
+            print("构建失败，检查上面的日志")
             return 1
+        o, _ = r.run(f'docker image inspect {IMAGE}:{args.tag} --format "{{{{.Id}}}}"', quiet=True)
+        if not o.strip():
+            print(f"构建后找不到 {IMAGE}:{args.tag}")
+            return 1
+        print(f"   镜像 {o.strip()[:19]}")
+
+        if args.push:
+            print(f"== 推送 Docker Hub ==")
+            r.run(f"docker push {IMAGE}:{args.tag} && docker push {IMAGE}:latest", timeout=1800)
 
         if args.no_restart:
             print("== 已构建，未重启（--no-restart）==")
             return 0
 
         print("== 重建容器 ==")
+        # compose 只比较服务配置、不比较镜像 ID：只改 latest 标签时 up -d 会报 "Running" 而不换容器，
+        # 所以必须 --force-recreate，否则线上跑的还是旧镜像。
         r.run(f"cd {REMOTE_DIR} && "
               f"grep -q SITE_URL docker-compose.yml || "
               f"sed -i '/DB_PATH=\\/data\\/rss.db/a\\      - SITE_URL={SITE_URL}' docker-compose.yml; "
-              f"docker compose up -d")
+              f"docker compose up -d --force-recreate")
 
         print("== 等待健康检查 ==")
         for _ in range(20):
