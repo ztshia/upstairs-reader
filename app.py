@@ -9,7 +9,7 @@ import feedparser
 import requests
 from datetime import datetime, timezone
 from werkzeug.utils import secure_filename
-from flask import Flask, request, jsonify, g, render_template, Response, redirect
+from flask import Flask, request, jsonify, g, render_template, Response, redirect, send_file
 from threading import Thread, Lock
 import math
 import json
@@ -514,19 +514,48 @@ def background_refresh(feed_id: int, url: str):
 
 # ── 路由 ───────────────────────────────────────────────────────
 
+def _vue_assets():
+    """读取 Vite 入口清单；未构建或产物不完整时返回 None。"""
+    manifest_path = os.path.join(app.static_folder, "vue", ".vite", "manifest.json")
+    try:
+        with open(manifest_path, encoding="utf-8") as file:
+            manifest = json.load(file)
+        entry = manifest.get("src/main.js")
+        if not isinstance(entry, dict) or not entry.get("file"):
+            return None
+        vite_js = entry["file"]
+        vite_css = entry.get("css", [])
+        if not isinstance(vite_css, list):
+            return None
+        paths = [vite_js, *vite_css]
+        if not all(isinstance(path, str) and os.path.isfile(os.path.join(app.static_folder, "vue", path)) for path in paths):
+            return None
+        return {"vite_js": vite_js, "vite_css": vite_css}
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def _render_vue_page(fallback_template):
+    """优先使用 Vue 构建产物，同时保留原模板作为零构建回退。"""
+    assets = _vue_assets()
+    if assets:
+        return render_template("vue-app.html", site_url=_site_base(), **assets)
+    return render_template(fallback_template, site_url=_site_base())
+
+
 @app.route("/login")
 def login_page():
-    return render_template("login.html")
+    return _render_vue_page("login.html")
 
 
 @app.route("/")
 def index():
-    return render_template("index.html", site_url=_site_base())
+    return _render_vue_page("index.html")
 
 
 @app.route("/newspaper")
 def newspaper():
-    return render_template("newspaper.html")
+    return _render_vue_page("newspaper.html")
 
 
 # ── 个人主页数据（页面 SSR 与 API 共用同一套查询）────────────────
@@ -2236,13 +2265,13 @@ def serve_item_audio(item_id):
     status, audio_path = row[0], row[1]
     if status != "ready" or not audio_path or not os.path.exists(audio_path):
         return f"Audio not ready (status={status})", 404
-    from flask import make_response
-    with open(audio_path, "rb") as f:
-        data = f.read()
-    resp = make_response(data)
-    resp.headers["Content-Type"] = "audio/wav"
-    resp.headers["Content-Disposition"] = f"inline; filename=audio_{item_id}.wav"
-    return resp
+    return send_file(
+        audio_path,
+        mimetype="audio/wav",
+        as_attachment=False,
+        download_name=f"audio_{item_id}.wav",
+        conditional=True,
+    )
 
 
 @app.route("/api/items/<int:item_id>/tts", methods=["POST"])
@@ -2320,7 +2349,8 @@ def get_me():
         "avatar": user[3] or "",
         "created_at": user[4],
         "default_view": user[5] if len(user) > 5 else "list",
-        "open_registration": bool(user[6] if len(user) > 6 else 0)
+        "open_registration": bool(user[6] if len(user) > 6 else 0),
+        "is_admin": _is_admin(db, user[0])
     })
 
 @app.route("/api/auth/change-password", methods=["POST"])

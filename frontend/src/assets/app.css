@@ -1,0 +1,33 @@
+.reader-view { display: contents; }
+body.vue-flow-page { height: auto; min-height: 100dvh; overflow-x: hidden; overflow-y: auto; }
+#app.vue-flow-page { display: block; height: auto; min-height: 100dvh; }
+.vue-newspaper-page { width: 100%; min-height: 100dvh; }
+button, input, select, textarea { font: inherit; }
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+  outline: 2px solid var(--accent, var(--primary));
+  outline-offset: 2px;
+}
+.sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+}
+.inline-editing { width: 100%; min-width: 0; }
+.feed-name-input, .topbar-name-input {
+  background: var(--surface2); border: 1px solid var(--text3); border-radius: 4px;
+  color: var(--text); padding: 3px 6px; outline: none;
+}
+.article-error { padding: 12px; border-radius: 8px; background: rgba(231,76,60,.1); color: var(--danger); }
+#detail-content .note-back { cursor: pointer; }
+#item-detail.vue-detail { display: flex; }
+#floating-toolbar.vue-toolbar { display: flex; }
+#content.vue-list-loading { opacity: .65; }
+#modal-error.visible { display: block; }
+#opml-result { white-space: pre-wrap; }
+.vue-login-page {
+  width: 100%; min-height: 100dvh; display: flex; align-items: center; justify-content: center;
+  padding: 20px; background: var(--bg); color: var(--text);
+}
+.vue-newspaper-page button { -webkit-tap-highlight-color: transparent; }
+@media (max-width: 767px) {
+  #floating-toolbar { gap: 5px; padding: 7px 10px; }
+}

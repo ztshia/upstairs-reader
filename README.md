@@ -58,7 +58,7 @@
 | 数据库 | SQLite |
 | RSS 解析 | feedparser |
 | AI / TTS | OpenAI 兼容 API |
-| 前端 | 原生 JS + CSS（无需打包工具） |
+| 前端 | Vue 3 + Vite + Vue Router + Pinia（个人主页保留 Flask SSR） |
 | 部署 | Docker + Docker Compose |
 
 ## 快速开始
@@ -68,12 +68,14 @@
 ```bash
 git clone https://github.com/ztshia/upstairs-reader.git
 cd upstairs-reader
+cd frontend && npm ci && npm run build && cd ..
 pip install -r requirements.txt
 python app.py
 ```
 
 打开 **http://localhost:5321**
 
+> Vue 构建产物输出到 `static/vue/`；产物不存在时页面会回退到旧模板。需要前端热更新联调时，可在 `frontend/` 运行 `npm run dev` 并访问 **http://localhost:5173**，API 会代理到 5321 端口。
 > 第一个注册的用户自动成为管理员。
 
 ### Docker（推荐）
@@ -307,3 +309,5 @@ MIT License — 详见 [LICENSE](LICENSE) 文件。
 <p align="center">
   为热爱阅读的人而建 ❤️
 </p>
+
+> AI生成

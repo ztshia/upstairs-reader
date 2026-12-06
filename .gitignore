@@ -72,4 +72,11 @@ test_*.json
 .Trash-0/files/build_nuc.sh.trashinfo
 .Trash-0/files/build_nuc.sh.2
 .Trash-0/files/blk0.js
+# Frontend dependencies and build output
+frontend/node_modules/
+static/vue/
+
+# Local task files
+.temp/
+
 data/rss.db.bak-20261114-183232

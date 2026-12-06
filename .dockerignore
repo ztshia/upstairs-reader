@@ -11,3 +11,6 @@ audio_cache/
 static/avatars/*
 .workbuddy/
 screenshot/
+frontend/node_modules/
+static/vue/
+.temp/

@@ -30,9 +30,11 @@ REMOTE_DIR = "/home/ztshia/docker/reader"
 IMAGE = "ztshia/upstairs-reader"
 SITE_URL = "https://read.upstairs.cn"
 
-# 打进构建上下文的东西；data/ audio_cache/ 等运行时目录必须排除，否则会把线上数据库卷进去
-INCLUDE = ["app.py", "templates", "static", "requirements.txt", "Dockerfile", "voice_reference.wav"]
-EXCLUDE_DIRS = {"data", "audio_cache", "screenshot", "screenshots", ".git", ".workbuddy", "__pycache__"}
+# 打进构建上下文的东西；data/ audio_cache/ 等运行时目录必须排除，否则会把线上数据库卷进去。
+# frontend/ 是前端源码：Dockerfile 第一阶段要 npm ci + vite build，缺了它就构建不出来。
+INCLUDE = ["app.py", "templates", "static", "frontend", "requirements.txt", "Dockerfile", "voice_reference.wav"]
+EXCLUDE_DIRS = {"data", "audio_cache", "screenshot", "screenshots", ".git", ".workbuddy",
+                "__pycache__", "node_modules", ".temp"}
 
 
 def project_root() -> str:

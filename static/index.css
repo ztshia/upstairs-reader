@@ -1061,6 +1061,16 @@ mark.annotation:hover::after { opacity: 1; }
 #empty-state .icon { font-size: 28px; margin-bottom: 16px; color: var(--text3); opacity: .4; }
 #empty-state h3 { font-size: 14px; color: var(--text2); margin-bottom: 8px; font-weight: 400; }
 #empty-state p { font-size: 13px; }
+#empty-state .clear-search-btn {
+  padding: 0 2px;
+  font-size: 13px;
+  color: var(--primary);
+  background: none;
+  border: none;
+  cursor: pointer;
+  text-decoration: underline;
+}
+#empty-state .clear-search-btn:hover { opacity: .8; }
 
 /* ============================================================
    弹窗 — 彩色液态玻璃
@@ -1069,14 +1079,13 @@ mark.annotation:hover::after { opacity: 1; }
   display: none;
   position: fixed;
   inset: 0;
-  background: rgba(0,0,0,0.25);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
+  background: rgba(0,0,0,0.42);
   z-index: 200;
   align-items: center;
   justify-content: center;
 }
 .modal-overlay.visible { display: flex; }
+:root:not(.light) .modal-overlay { background: rgba(0,0,0,0.58); }
 
 .modal-box {
   background: var(--modal-glass-bg);
@@ -1410,28 +1419,29 @@ mark.annotation:hover::after { opacity: 1; }
 /* ── Settings Modal ── */
 .settings-modal {
   display: flex;
-  width: 480px;
-  background: var(--surface1);
+  flex-direction: column;
+  width: min(520px, 92vw);
+  max-height: min(88vh, 820px);
+  background: var(--surface);
+  border: 1px solid var(--border);
   border-radius: 12px;
   overflow: hidden;
-  box-shadow: 0 20px 60px rgba(0,0,0,.4);
+  box-shadow: 0 24px 64px rgba(0,0,0,.28);
 }
 
-/* 左侧导航 */
+/* 顶部导航 */
 .settings-nav {
-  width: 180px;
-  min-width: 160px;
+  width: 100%;
+  flex-shrink: 0;
   background: var(--surface2);
   display: flex;
-  flex-direction: column;
-  padding: 0;
-  border-right: 1px solid var(--border);
-}
-.settings-nav-user {
-  padding: 24px 16px 16px;
-  text-align: center;
+  flex-direction: row;
+  align-items: center;
+  padding: 0 12px;
+  border-right: none;
   border-bottom: 1px solid var(--border);
 }
+.settings-nav-user { display: none; }
 .settings-nav-avatar {
   width: 48px; height: 48px;
   border-radius: 50%;
@@ -1443,15 +1453,22 @@ mark.annotation:hover::after { opacity: 1; }
   flex-shrink: 0;
 }
 .settings-nav-list {
-  padding: 8px 0;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 0;
   flex: 1;
+  min-width: 0;
+  overflow-x: auto;
 }
 .settings-nav-item {
-  display: flex; align-items: center; gap: 10px;
-  width: 100%; padding: 12px 20px;
-  border: none; background: none;
+  display: flex; align-items: center; gap: 8px;
+  width: auto; padding: 9px 16px;
+  border: none; border-radius: 6px; background: none;
   color: var(--text2); font-size: 14px;
   cursor: pointer; text-align: left;
+  white-space: nowrap;
   transition: all .15s;
 }
 .settings-nav-item:hover { background: var(--surface3); color: var(--text); }
@@ -1470,11 +1487,13 @@ mark.annotation:hover::after { opacity: 1; }
 }
 .settings-logout-btn:hover { opacity: .85; }
 
-/* 右侧内容 */
+/* 内容区 */
 .settings-content {
   flex: 1;
+  min-width: 0;
   overflow-y: auto;
-  padding: 20px 24px 24px;
+  overscroll-behavior: contain;
+  padding: 22px 28px 26px;
 }
 .settings-panel-title {
   font-size: 17px; font-weight: 600;
@@ -1519,9 +1538,9 @@ mark.annotation:hover::after { opacity: 1; }
 }
 .provider-select-wrap input:focus { border-color: var(--primary); }
 .provider-select-wrap input[readonly] {
-  opacity: 0.6;
+  opacity: 0.75;
   cursor: not-allowed;
-  background: var(--surface1);
+  background: var(--surface3);
 }
 .settings-label {
   font-size: 13px; font-weight: 500;
@@ -1639,18 +1658,13 @@ mark.annotation:hover::after { opacity: 1; }
   font-weight: 600;
 }
 
-/* ── Settings Modal ── */
-  .settings-modal { flex-direction: column; max-width: 92vw; }
-  .settings-nav {
-    width: 100%; min-width: 100%;
-    flex-direction: row; align-items: center;
-    border-right: none; border-bottom: 1px solid var(--border);
-    padding: 0;
-  }
-  .settings-nav-user { display: none; }
-  .settings-nav-list { display: flex; flex-direction: row; padding: 0; }
-  .settings-nav-item { padding: 10px; font-size: 13px; white-space: nowrap; }
-  .settings-logout-btn { display: none; }
+/* ── Settings Modal（移动端）── */
+@media (max-width: 767px) {
+  .settings-modal { width: 92vw; max-width: 92vw; max-height: 90vh; }
+  .settings-nav { padding: 0 4px; }
+  .settings-nav-list { padding: 4px 0; }
+  .settings-nav-item { padding: 9px 10px; font-size: 13px; }
+  .settings-content { padding: 16px 16px 20px; }
 
   /* 移动端关闭磨砂玻璃，改用实色背景 */
   #sidebar {
@@ -1779,7 +1793,7 @@ mark.annotation:hover::after { opacity: 1; }
   color: var(--text);
 }
 .opml-card-btn:active {
-  background: var(--surface1);
+  background: var(--surface3);
 }
 #tab-opml {
   padding: 10px 0 6px;
@@ -2085,5 +2099,5 @@ mark.annotation:hover::after { opacity: 1; }
 }
 .key-toggle-btn:hover {
   color: var(--primary);
-  background: var(--surface1);
+  background: var(--surface2);
 }

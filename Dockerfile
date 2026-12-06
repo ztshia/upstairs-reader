@@ -1,3 +1,13 @@
+FROM node:22-alpine AS frontend-build
+
+WORKDIR /app/frontend
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci
+COPY frontend/ ./
+# main.js 会复用项目现有样式，构建阶段也需要该文件。
+COPY static/index.css /app/static/index.css
+RUN npm run build
+
 FROM python:3.12-slim
 
 WORKDIR /app
@@ -6,8 +16,9 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# 拷贝应用代码
+# 拷贝应用代码与已构建的 Vue 产物
 COPY . .
+COPY --from=frontend-build /app/static/vue ./static/vue
 
 # 创建数据目录与可写目录，并以非 root 用户运行
 RUN mkdir -p /data /app/audio_cache /app/static/avatars \

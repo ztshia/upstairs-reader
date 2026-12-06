@@ -58,7 +58,7 @@
 | Database | SQLite |
 | RSS parsing | feedparser |
 | AI / TTS | OpenAI-compatible API |
-| Frontend | Vanilla JS + CSS (no bundler) |
+| Frontend | Vue 3 + Vite + Vue Router + Pinia (profile pages retain Flask SSR) |
 | Deployment | Docker + Docker Compose |
 
 ## Quick Start
@@ -68,12 +68,14 @@
 ```bash
 git clone https://github.com/ztshia/upstairs-reader.git
 cd upstairs-reader
+cd frontend && npm ci && npm run build && cd ..
 pip install -r requirements.txt
 python app.py
 ```
 
 Then open **http://localhost:5321**
 
+> Vue assets are generated in `static/vue/`; if they are absent, the original templates remain available as a fallback. For hot-reload development, run `npm run dev` in `frontend/` and open **http://localhost:5173**; API requests are proxied to port 5321.
 > The first registered user automatically becomes the administrator.
 
 ### Docker (Recommended)
@@ -307,3 +309,5 @@ MIT License — see [LICENSE](LICENSE) file for details.
 <p align="center">
   Built with ❤️ for people who love reading.
 </p>
+
+> AI生成
