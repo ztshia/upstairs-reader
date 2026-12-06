@@ -5,6 +5,7 @@ RSS 阅读器后端 — SQLite + Flask
 """
 
 import sqlite3
+import gzip
 import feedparser
 import requests
 from datetime import datetime, timezone
@@ -40,13 +41,61 @@ try:
 except Exception:
     pass
 
-# ── 禁止缓存 HTML（开发阶段）──
+# ── 响应后处理：缓存策略 + gzip 压缩 ───────────────────────────────
+# 带内容哈希的构建产物（assets/main-<hash>.js 等）文件名即版本，可以永久强缓存；
+# HTML 与未哈希的 CSS 仍走不缓存，避免发版后看到旧页面。
+_HASHED_ASSET_PREFIX = "/static/vue/assets/"
+_COMPRESSIBLE_TYPES = (
+    "text/",
+    "application/json",
+    "application/javascript",
+    "application/xml",
+    "image/svg+xml",
+    "application/manifest+json",
+)
+
+
+def _maybe_gzip(response):
+    """对文本类响应做 gzip，省掉 70%~85% 的传输量（JSON 尤甚）。"""
+    if response.status_code < 200 or response.status_code in (204, 304):
+        return
+    if response.headers.get("Content-Encoding"):
+        return
+    if "gzip" not in request.headers.get("Accept-Encoding", "").lower():
+        return
+    if not (response.content_type or "").lower().startswith(_COMPRESSIBLE_TYPES):
+        return
+    try:
+        if response.direct_passthrough:
+            response.direct_passthrough = False
+            data = b"".join(response.iter_encoded())
+        else:
+            data = response.get_data()
+    except Exception:
+        return
+    if len(data) < 800:
+        return
+    body = gzip.compress(data, 6)
+    if len(body) >= len(data) * 0.9:
+        return
+    response.set_data(body)
+    response.headers["Content-Encoding"] = "gzip"
+    response.headers["Content-Length"] = str(len(body))
+    if "Vary" in response.headers:
+        response.headers["Vary"] = response.headers["Vary"] + ", Accept-Encoding"
+    else:
+        response.headers["Vary"] = "Accept-Encoding"
+
+
 @app.after_request
-def no_cache(response):
-    if response.content_type and ("html" in response.content_type or "css" in response.content_type):
+def optimize_response(response):
+    if request.path.startswith(_HASHED_ASSET_PREFIX):
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    elif response.content_type and ("html" in response.content_type or "css" in response.content_type):
         response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
         response.headers["Pragma"] = "no-cache"
         response.headers["Expires"] = "0"
+    _maybe_gzip(response)
     return response
 
 # ── Jinja2 繁简转换过滤器 ───────────────────────────────────────────
@@ -241,6 +290,9 @@ def init_db():
         CREATE INDEX IF NOT EXISTS idx_items_feed   ON items(feed_id);
         CREATE INDEX IF NOT EXISTS idx_items_read   ON items(is_read);
         CREATE INDEX IF NOT EXISTS idx_items_pub    ON items(published DESC);
+        -- 列表默认排序 created_on_time DESC, published DESC：没有这条索引时 SQLite
+        -- 要 SCAN 全表再建临时 B 树排序，1.2 万条就要 200ms 以上。
+        CREATE INDEX IF NOT EXISTS idx_items_created_pub ON items(created_on_time DESC, published DESC);
         CREATE INDEX IF NOT EXISTS idx_feeds_group  ON feeds(group_id);
 
         CREATE TABLE IF NOT EXISTS user_items (
@@ -2808,4 +2860,6 @@ if __name__ == "__main__":
     refresh_thread.start()
     print("RSS Reader Demo started at http://localhost:5321")
     print(f"[debug] 刷新线程已启动: {refresh_thread.is_alive()}")
-    app.run(host="0.0.0.0", port=5321, debug=False)
+    # threaded=True：Werkzeug 默认单线程，一个页面的静态资源 + 多个接口会排队串行，
+    # 首屏因此多等好几秒。多线程后并发处理，长任务（AI 总结/TTS）也不会堵住页面。
+    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5321)), debug=False, threaded=True)
