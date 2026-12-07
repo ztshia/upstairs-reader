@@ -83,6 +83,7 @@ import { sanitizeArticleHtml } from '@/utils/html'
 import { itemTime, parseNotes, timeAgo } from '@/utils/format'
 import { useI18n } from '@/utils/i18n'
 import { createAnnotation, restoreAnnotations } from '@/composables/useAnnotations'
+import { resetSummaryAudioVisual, summaryAudioState as ttsState, toggleSummaryAudio } from '@/composables/useSummaryAudio'
 import Favicon from './Favicon.vue'
 
 const reader = useReaderStore()
@@ -116,10 +117,7 @@ const noteDraft = ref('')
 const noteSaving = ref(false)
 const noteInput = ref(null)
 let touchOrigin = null
-let detailAudio = null
-let detailAudioUrl = ''
-const ttsState = ref('idle')
-let ttsSequence = 0
+
 
 const faviconFeed = computed(() => ({ icon_url: item.value?.feed_icon, site_url: item.value?.feed_site_url, url: item.value?.feed_url }))
 const displayTitle = computed(() => convertedTitle.value || item.value?.title || t('untitled'))
@@ -131,7 +129,8 @@ const noteMenuStyle = computed(() => ({ display: noteMenu.visible ? 'block' : 'n
 const ttsIcon = computed(() => ({ loading: 'fas fa-spinner fa-spin', playing: 'fas fa-pause', paused: 'fas fa-play', error: 'fas fa-exclamation-circle', idle: 'fas fa-volume-up' }[ttsState.value]))
 
 async function initialize() {
-  stopSummaryAudio()
+  // 切换文章时只重置按钮图标，不中断正在播放/加载的摘要语音（与旧版行为一致）
+  resetSummaryAudioVisual()
   summarySequence += 1
   summary.value = ''
   summaryLoading.value = false
@@ -344,49 +343,17 @@ async function refreshContent() {
   initAudioPlayers()
 }
 
-function stopSummaryAudio() {
-  ttsSequence += 1
-  if (detailAudio) detailAudio.pause()
-  detailAudio = null
-  if (detailAudioUrl) URL.revokeObjectURL(detailAudioUrl)
-  detailAudioUrl = ''
-  ttsState.value = 'idle'
-}
 async function playSummaryTts() {
   if (!item.value) return
   const itemId = item.value.id
-  if (detailAudio && detailAudio.dataset.itemId === String(itemId)) {
-    if (detailAudio.paused) { await detailAudio.play(); ttsState.value = 'playing' }
-    else { detailAudio.pause(); ttsState.value = 'paused' }
-    return
-  }
-  stopSummaryAudio()
-  const sequence = ++ttsSequence
-  ttsState.value = 'loading'
   try {
-    let response = await api(`/items/${itemId}/audio`, { raw: true })
-    if (!response.ok) {
-      await api(`/items/${itemId}/tts`, { method: 'POST' })
-      for (let count = 0; count < 90; count += 1) {
-        await new Promise(resolve => setTimeout(resolve, 1000))
-        if (sequence !== ttsSequence) return
-        response = await api(`/items/${itemId}/audio`, { raw: true })
-        if (response.ok) break
-      }
-    }
-    if (!response.ok) throw new Error(t('err_tts_timeout'))
-    if (sequence !== ttsSequence) return
-    const url = URL.createObjectURL(await response.blob())
-    const audio = new Audio(url)
-    audio.dataset.itemId = String(itemId)
-    audio.addEventListener('ended', () => { URL.revokeObjectURL(url); if (detailAudio === audio) { detailAudio = null; detailAudioUrl = ''; ttsState.value = 'idle' } })
-    audio.addEventListener('error', () => { ttsState.value = 'error' })
-    detailAudio = audio
-    detailAudioUrl = url
-    await audio.play()
-    ttsState.value = 'playing'
+    await toggleSummaryAudio(itemId)
   } catch (error) {
-    if (sequence === ttsSequence) { ttsState.value = 'error'; summaryError.value = error.message; summaryVisible.value = true }
+    // 切换文章后才失败时，不要在新文章上弹出旧文章的报错
+    if (reader.currentItem?.id === itemId) {
+      summaryError.value = error.message
+      summaryVisible.value = true
+    }
   }
 }
 
@@ -424,7 +391,6 @@ onBeforeUnmount(() => {
   document.removeEventListener('click', closeMenus)
   tocObserver?.disconnect()
   clearTimeout(toolbarTimer)
-  stopSummaryAudio()
 })
 </script>
 

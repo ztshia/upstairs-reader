@@ -290,9 +290,6 @@ def init_db():
         CREATE INDEX IF NOT EXISTS idx_items_feed   ON items(feed_id);
         CREATE INDEX IF NOT EXISTS idx_items_read   ON items(is_read);
         CREATE INDEX IF NOT EXISTS idx_items_pub    ON items(published DESC);
-        -- 列表默认排序 created_on_time DESC, published DESC：没有这条索引时 SQLite
-        -- 要 SCAN 全表再建临时 B 树排序，1.2 万条就要 200ms 以上。
-        CREATE INDEX IF NOT EXISTS idx_items_created_pub ON items(created_on_time DESC, published DESC);
         CREATE INDEX IF NOT EXISTS idx_feeds_group  ON feeds(group_id);
 
         CREATE TABLE IF NOT EXISTS user_items (
@@ -342,6 +339,14 @@ def init_db():
         db.execute("ALTER TABLE items ADD COLUMN created_on_time INT")
     except Exception:
         pass  # 列已存在
+
+    # 列表默认排序 created_on_time DESC, published DESC：没有这条索引时 SQLite
+    # 要 SCAN 全表再建临时 B 树排序，1.2 万条就要 200ms 以上。
+    # 必须放在 created_on_time 迁移之后，否则旧库/新库缺列时会建索引失败。
+    try:
+        db.execute("CREATE INDEX IF NOT EXISTS idx_items_created_pub ON items(created_on_time DESC, published DESC)")
+    except Exception:
+        pass
     try:
         db.execute("ALTER TABLE items ADD COLUMN note TEXT")
     except Exception:

@@ -74,6 +74,7 @@ import { useSettingsStore } from '@/stores/settings'
 import { api } from '@/api/client'
 import { useI18n } from '@/utils/i18n'
 import { timeAgo } from '@/utils/format'
+import { stopSummaryAudio } from '@/composables/useSummaryAudio'
 import FeedSidebar from '@/components/FeedSidebar.vue'
 import ArticleList from '@/components/ArticleList.vue'
 import ArticleReader from '@/components/ArticleReader.vue'
@@ -203,7 +204,12 @@ async function touchEnd(event) {
   pulling.value = false
 }
 onMounted(() => { document.addEventListener('click', closeSidebar); document.addEventListener('keydown', escape) })
-onBeforeUnmount(() => { document.removeEventListener('click', closeSidebar); document.removeEventListener('keydown', escape) })
+onBeforeUnmount(() => {
+  document.removeEventListener('click', closeSidebar)
+  document.removeEventListener('keydown', escape)
+  // 离开阅读页（如切到声闻页/退出）时才停止摘要语音，关闭详情或切文章不打断
+  stopSummaryAudio()
+})
 </script>
 
 <style scoped>
