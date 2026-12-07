@@ -395,7 +395,9 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.detail-ai-button { background: none; border: none; cursor: pointer; font-size: 18px; color: var(--primary); border-radius: 8px; flex-shrink: 0; }
+/* Vue 编译会移除 h1 与 button 之间的空白节点（旧版手写 HTML 靠换行渲染出一个自然空格），
+   这里显式补回间距，避免 AI 图标紧贴标题尾部。 */
+.detail-ai-button { margin-left: 6px; background: none; border: none; cursor: pointer; font-size: 18px; color: var(--primary); border-radius: 8px; flex-shrink: 0; }
 .detail-ai-button img, #toolbar-ai img { width: 1em; height: 1em; vertical-align: middle; }
 .ai-inline-icon { width: 1em; height: 1em; vertical-align: middle; }
 #ai-summary-container { display: block; }
