@@ -26,6 +26,9 @@ const messages = {
     ai_regenerate: '重新总结', ai_retry: '重试', article_too_short: '文章字数不足，无需总结',
     ai_summary_label: 'AI总结', tts_label: '语音合成', summary_tab: '摘要总结', tts_tab: '语音合成',
     test_connection: '测试连接', read_summary: '朗读摘要',
+    fetch_models: '获取可用模型', fetching_models: '获取中...', filter_models: '搜索模型...',
+    select_all: '全选', only_selected: '只看已选', n_selected: '已选 {n} 个', n_models: '共 {n} 个模型',
+    no_models_found: '未获取到模型', no_selected_models: '还没有勾选候选模型', collapse: '收起',
 
     // 设置
     personal_settings: '个人设置', security_settings: '安全设置', preference_settings: '偏好设置',
@@ -93,7 +96,7 @@ const messages = {
 
     // AI 服务商
     provider_aliyun: '阿里云', provider_tencent: '腾讯云', provider_volcano: '火山引擎',
-    provider_volcano_ark: '火山方舟', provider_siliconflow: '硅基流动', provider_qiniu: '七牛云',
+    provider_volcano_ark: '火山方舟', provider_siliconflow: '硅基流动',
     provider_deepseek: 'DeepSeek', provider_moonshot: '月之暗面', provider_zhipu: '智谱',
     provider_stepfun: '阶跃星辰', provider_sensenova: '商汤', provider_minimax: 'MiniMax',
     provider_custom: '自定义',
@@ -119,6 +122,9 @@ const messages = {
     ai_regenerate: '重新總結', ai_retry: '重試', article_too_short: '文章字數不足，無需總結',
     ai_summary_label: 'AI總結', tts_label: '語音合成', summary_tab: '摘要總結', tts_tab: '語音合成',
     test_connection: '測試連接', read_summary: '朗讀摘要',
+    fetch_models: '獲取可用模型', fetching_models: '獲取中...', filter_models: '搜尋模型...',
+    select_all: '全選', only_selected: '只看已選', n_selected: '已選 {n} 個', n_models: '共 {n} 個模型',
+    no_models_found: '未獲取到模型', no_selected_models: '還沒有勾選候選模型', collapse: '收起',
 
     // 设置
     personal_settings: '個人設置', security_settings: '安全設置', preference_settings: '偏好設置',
@@ -186,7 +192,7 @@ const messages = {
 
     // AI 服务商
     provider_aliyun: '阿里雲', provider_tencent: '騰訊雲', provider_volcano: '火山引擎',
-    provider_volcano_ark: '火山方舟', provider_siliconflow: '硅基流動', provider_qiniu: '七牛雲',
+    provider_volcano_ark: '火山方舟', provider_siliconflow: '硅基流動',
     provider_deepseek: 'DeepSeek', provider_moonshot: '月之暗面', provider_zhipu: '智譜',
     provider_stepfun: '階躍星辰', provider_sensenova: '商湯', provider_minimax: 'MiniMax',
     provider_custom: '自定義',

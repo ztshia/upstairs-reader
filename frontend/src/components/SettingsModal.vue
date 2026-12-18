@@ -72,7 +72,7 @@
               <div v-if="aiTab === 'summary'">
                 <div class="settings-section"><label class="settings-label">{{ t('api_url') }}</label><div class="provider-select-wrap"><select v-model="form.ai_provider" @change="providerChanged"><option v-for="(provider, key) in providers" :key="key" :value="key">{{ t(provider.name) }}</option></select><input v-model="form.ai_api_url" :readonly="form.ai_provider !== 'custom'" placeholder="https://api.openai.com/v1/chat/completions" /></div></div>
                 <div class="settings-section"><label class="settings-label">API Key</label><div class="key-input-wrap"><input v-model="form.ai_api_key" :type="showAiKey ? 'text' : 'password'" class="settings-input" name="ai-api-key" placeholder="sk-..." autocomplete="off" data-lpignore="true" data-1p-ignore data-form-type="other" /><button class="key-toggle-btn" @click="showAiKey = !showAiKey"><i :class="showAiKey ? 'fas fa-eye-slash' : 'fas fa-eye'"></i></button></div></div>
-                <div class="settings-section"><label class="settings-label">{{ t('model_name') }}</label><input v-model="form.ai_model" class="settings-input settings-top-input" :placeholder="t('model_name')" /></div>
+                <ModelPicker v-model="form.ai_model" :api-url="form.ai_api_url" :api-key="form.ai_api_key" :label="t('model_name')" @error="notify($event, true)" />
                 <div class="settings-section"><label class="settings-label">{{ t('char_threshold') }}</label><select v-model="form.ai_min_length" class="settings-input settings-top-input"><option v-for="n in [0, 500, 800, 1000, 2000, 3000]" :key="n" :value="n">{{ n === 0 ? t('unlimited') : t('n_chars', { n }) }}</option></select></div>
                 <div class="settings-section"><button class="settings-btn-secondary full-button" :disabled="testingAi" @click="testAi"><i class="fas fa-plug"></i> {{ testingAi ? t('testing') : t('test_connection') }}</button></div>
               </div>
@@ -81,7 +81,7 @@
                 <div v-if="form.tts_enabled">
                   <div class="settings-section"><label class="settings-label">{{ t('api_url') }}</label><div class="provider-select-wrap"><select v-model="ttsProvider" @change="ttsProviderChanged"><option value="mimo">小米 MiMo</option><option value="openai">OpenAI</option><option value="custom">{{ t('provider_custom') }}</option></select><input v-model="form.tts_api_url" :readonly="ttsProvider !== 'custom'" /></div></div>
                   <div class="settings-section"><label class="settings-label">API Key</label><div class="key-input-wrap"><input v-model="form.tts_api_key" :type="showTtsKey ? 'text' : 'password'" class="settings-input" name="tts-api-key" autocomplete="off" data-lpignore="true" data-1p-ignore data-form-type="other" /><button class="key-toggle-btn" @click="showTtsKey = !showTtsKey"><i :class="showTtsKey ? 'fas fa-eye-slash' : 'fas fa-eye'"></i></button></div></div>
-                  <div class="settings-section"><label class="settings-label">{{ t('model_name') }}</label><input v-model="form.tts_model" class="settings-input settings-top-input" placeholder="mimo-v2.5-tts" /></div>
+                  <ModelPicker v-model="form.tts_model" :api-url="form.tts_api_url" :api-key="form.tts_api_key" :label="t('model_name')" placeholder="mimo-v2.5-tts" key-type="tts" @error="notify($event, true)" />
                   <div class="settings-section"><button class="settings-btn-secondary full-button" :disabled="testingTts" @click="testTts"><i class="fas fa-plug"></i> {{ testingTts ? t('testing') : t('test_connection') }}</button></div>
                 </div>
               </div>
@@ -104,6 +104,7 @@ import { useSettingsStore } from '@/stores/settings'
 import { useTheme } from '@/composables/useTheme'
 import { useI18n } from '@/utils/i18n'
 import { api } from '@/api/client'
+import ModelPicker from './ModelPicker.vue'
 
 const props = defineProps({ open: Boolean })
 const emit = defineEmits(['close'])
@@ -123,9 +124,8 @@ const providers = {
   aliyun: { name: 'provider_aliyun', url: 'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions' },
   tencent: { name: 'provider_tencent', url: 'https://tokenhub.tencentmaas.com/v1/chat/completions' },
   volcano: { name: 'provider_volcano', url: 'https://ark.cn-beijing.volces.com/api/v3/responses/chat/completions' },
-  volcano_ark: { name: 'provider_volcano_ark', url: 'https://ark.cn-beijing.volces.com/api/coding/v3/chat/completions' },
+  volcano_ark: { name: 'provider_volcano_ark', url: 'https://ark.cn-beijing.volces.com/api/plan/v3/chat/completions' },
   siliconflow: { name: 'provider_siliconflow', url: 'https://api.siliconflow.cn/v1/chat/completions' },
-  qiniu: { name: 'provider_qiniu', url: 'https://api.qnaigc.com/v1/chat/completions' },
   deepseek: { name: 'provider_deepseek', url: 'https://api.deepseek.com/chat/completions' },
   moonshot: { name: 'provider_moonshot', url: 'https://api.moonshot.cn/v1/chat/completions' },
   zhipu: { name: 'provider_zhipu', url: 'https://open.bigmodel.cn/api/paas/v4/chat/completions' },
@@ -174,14 +174,17 @@ watch(() => props.open, async open => {
   await settings.load(true)
   const c = settings.config
   providersData.value = parseProviders(c.ai_providers_json)
-  const provider = c.ai_provider || 'aliyun'
+  const savedProvider = c.ai_provider || 'aliyun'
+  // 已下线的厂商（如七牛云）回退到默认厂商，避免下拉框空白
+  const provider = providers[savedProvider] ? savedProvider : 'aliyun'
+  const keepLegacy = savedProvider === provider
   const config = providersData.value[provider] || {}
   Object.assign(form, {
     ai_enabled: settings.aiEnabled,
     ai_provider: provider,
-    ai_api_url: config.api_url || c.ai_api_url || providers[provider]?.url || '',
-    ai_api_key: config.api_key || c.ai_api_key,
-    ai_model: config.model || c.ai_model,
+    ai_api_url: config.api_url || (keepLegacy ? c.ai_api_url : '') || providers[provider]?.url || '',
+    ai_api_key: config.api_key || (keepLegacy ? c.ai_api_key : ''),
+    ai_model: config.model || (keepLegacy ? c.ai_model : ''),
     ai_min_length: Number(c.ai_min_length || 500),
     tts_enabled: settings.ttsEnabled, tts_api_url: c.tts_api_url, tts_api_key: c.tts_api_key,
     tts_model: c.tts_model, tts_voice: c.tts_voice,

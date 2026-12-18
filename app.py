@@ -1559,6 +1559,28 @@ def _is_key_placeholder(value):
     return value == '' or '*' in value
 
 
+def _chat_endpoint(api_url):
+    """归一化聊天接口地址：只填根地址时自动补全 /chat/completions"""
+    url = (api_url or "").strip().rstrip("/")
+    if not url:
+        return ""
+    if url.endswith("/chat/completions"):
+        return url
+    return url + "/chat/completions"
+
+
+def _models_endpoint(api_url):
+    """由聊天接口地址推导模型列表地址：去掉 /chat/completions 后拼接 /models"""
+    url = (api_url or "").strip().rstrip("/")
+    if not url:
+        return ""
+    if url.endswith("/chat/completions"):
+        url = url[:-len("/chat/completions")].rstrip("/")
+    if url.endswith("/models"):
+        return url
+    return url + "/models"
+
+
 @app.route("/api/settings/ai", methods=["GET"])
 def get_ai_settings():
     """获取AI总结 / 语音合成设置
@@ -1695,7 +1717,9 @@ def test_ai_connection():
     
     if not api_url or not api_key or not model:
         return jsonify({"ok": False, "error": "请填写完整的API设置"}), 400
-    
+
+    api_url = _chat_endpoint(api_url)
+
     # 发送测试请求
     try:
         test_response = requests.post(
@@ -1724,6 +1748,78 @@ def test_ai_connection():
         return jsonify({"ok": False, "error": "无法连接到API地址"}), 400
     except Exception as e:
         return jsonify({"ok": False, "error": str(e)}), 400
+
+
+@app.route("/api/settings/ai/models", methods=["POST"])
+def list_ai_models():
+    """获取 AI 服务商的可用模型列表（管理员，供设置页勾选）"""
+    user_id = _current_user_id()
+    if not user_id:
+        return jsonify({"error": "未登录"}), 401
+
+    db = get_db()
+    if not _is_admin(db, user_id):
+        return jsonify({"error": "无权限，仅管理员可获取"}), 403
+
+    data = request.json or {}
+    # 摘要与语音合成各有一套已保存的 URL / Key，按 key_type 区分回退来源
+    key_type = data.get('key_type')
+    url_setting = 'tts_api_url' if key_type == 'tts' else 'ai_api_url'
+    key_setting = 'tts_api_key' if key_type == 'tts' else 'ai_api_key'
+
+    api_url = (data.get('api_url') or '').strip()
+    if not api_url:
+        row = db.execute("SELECT value FROM site_settings WHERE key=?", (url_setting,)).fetchone()
+        api_url = row[0] if row else ''
+
+    api_key = data.get('api_key')
+    if _is_key_placeholder(api_key):
+        row = db.execute("SELECT value FROM site_settings WHERE key=?", (key_setting,)).fetchone()
+        api_key = row[0] if row else ''
+    else:
+        api_key = api_key.strip()
+
+    if not api_url or not api_key:
+        return jsonify({"ok": False, "error": "请先填写 API 地址和 Key"}), 400
+
+    url = _models_endpoint(api_url)
+    try:
+        resp = requests.get(
+            url,
+            headers={"Authorization": f"Bearer {api_key}"},
+            timeout=30,
+        )
+    except requests.exceptions.Timeout:
+        return jsonify({"ok": False, "error": "获取模型列表超时"}), 400
+    except requests.exceptions.ConnectionError:
+        return jsonify({"ok": False, "error": "无法连接到API地址"}), 400
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 400
+
+    if resp.status_code != 200:
+        return jsonify({"ok": False, "error": f"API返回错误: {resp.status_code} {resp.text[:200]}"}), 400
+
+    try:
+        payload = resp.json()
+    except Exception:
+        return jsonify({"ok": False, "error": "无法解析API响应"}), 400
+
+    # 兼容 OpenAI 的 {"data": [...]}、Ollama 的 {"models": [...]} 以及纯数组
+    entries = payload.get('data') if isinstance(payload, dict) else payload
+    if entries is None and isinstance(payload, dict):
+        entries = payload.get('models')
+    models = []
+    for entry in entries or []:
+        if isinstance(entry, str):
+            model_id = entry
+        elif isinstance(entry, dict):
+            model_id = entry.get('id') or entry.get('name') or entry.get('model')
+        else:
+            model_id = None
+        if model_id:
+            models.append(str(model_id))
+
+    return jsonify({"ok": True, "models": sorted(set(models)), "endpoint": url})
 
 
 @app.route("/api/settings/tts/test", methods=["POST"])
@@ -1859,6 +1955,7 @@ def _summary_issue(text):
 def _call_summary_model(api_url, api_key, model, title, text_content):
     """调用模型生成摘要。空响应 / 截断 / 过短 / 拒答时自动降温度重试一次。
     返回 (summary, error_message)。"""
+    api_url = _chat_endpoint(api_url)
     prompt = _summary_prompt(title, text_content)
     last_err = "生成失败，请重试"
     for attempt in range(SUMMARY_MAX_ATTEMPTS):
@@ -2081,12 +2178,7 @@ def _voice_param(tts_model, tts_voice):
 
 def _tts_endpoint(api_url):
     """归一化 TTS API 地址：兼容完整 /chat/completions 地址或 API 根地址"""
-    url = (api_url or "").rstrip("/")
-    if not url:
-        return ""
-    if url.endswith("/chat/completions"):
-        return url
-    return url + "/chat/completions"
+    return _chat_endpoint(api_url)
 
 
 @app.route("/api/tts/speak", methods=["GET", "POST"])
