@@ -132,6 +132,7 @@ const providers = {
   stepfun: { name: 'provider_stepfun', url: 'https://api.stepfun.com/v1/chat/completions' },
   sensenova: { name: 'provider_sensenova', url: 'https://token.sensenova.cn/v1/chat/completions' },
   minimax: { name: 'provider_minimax', url: 'https://api.minimaxi.com/v1/chat/completions' },
+  xiaohongshu: { name: 'provider_xiaohongshu', url: 'https://note3-prev-api.askdiandian.com/v1/chat/completions' },
   custom: { name: 'provider_custom', url: '' },
 }
 const ttsUrls = { mimo: 'https://api.xiaomimimo.com/v1/chat/completions', openai: 'https://api.openai.com/v1/chat/completions' }

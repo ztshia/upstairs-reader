@@ -99,7 +99,7 @@ const messages = {
     provider_volcano_ark: '火山方舟', provider_siliconflow: '硅基流动',
     provider_deepseek: 'DeepSeek', provider_moonshot: '月之暗面', provider_zhipu: '智谱',
     provider_stepfun: '阶跃星辰', provider_sensenova: '商汤', provider_minimax: 'MiniMax',
-    provider_custom: '自定义',
+    provider_xiaohongshu: '小红书', provider_custom: '自定义',
   },
   'zh-Hant': {
     // 通用
@@ -195,7 +195,7 @@ const messages = {
     provider_volcano_ark: '火山方舟', provider_siliconflow: '硅基流動',
     provider_deepseek: 'DeepSeek', provider_moonshot: '月之暗面', provider_zhipu: '智譜',
     provider_stepfun: '階躍星辰', provider_sensenova: '商湯', provider_minimax: 'MiniMax',
-    provider_custom: '自定義',
+    provider_xiaohongshu: '小紅書', provider_custom: '自定義',
   },
 }
 
